@@ -1,5 +1,6 @@
 """Compare the pending-claim predicate on a temporary synthetic table."""
 
+import argparse
 import json
 import os
 from statistics import median
@@ -23,26 +24,35 @@ def plans(cursor):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--rows", type=int, default=100_000)
+    args = parser.parse_args()
+    if not 100 <= args.rows <= 1_000_000:
+        parser.error("--rows must be between 100 and 1000000")
     report = {}
     with psycopg.connect(os.environ["BENCH_DATABASE_DSN"]) as db, db.cursor() as cursor:
         cursor.execute("SHOW server_version")
         report["server"] = cursor.fetchone()[0]
         cursor.execute("""
-            CREATE TEMP TABLE intake_bench(event_id text PRIMARY KEY, state text, available_at timestamptz);
-            INSERT INTO intake_bench
-            SELECT n::text, CASE WHEN n % 100 = 0 THEN 'pending' ELSE 'processed' END,
-                   CURRENT_TIMESTAMP - n * INTERVAL '1 second'
-            FROM generate_series(1,100000) AS n;
-            ANALYZE intake_bench
+            CREATE TEMP TABLE intake_bench(
+                event_id text PRIMARY KEY, state text, available_at timestamptz
+            )
         """)
+        cursor.execute("""
+            INSERT INTO intake_bench
+            SELECT n::text, CASE WHEN n %% 100 = 0 THEN 'pending' ELSE 'processed' END,
+                   CURRENT_TIMESTAMP - n * INTERVAL '1 second'
+            FROM generate_series(1, %s) AS n
+        """, (args.rows,))
+        cursor.execute("ANALYZE intake_bench")
         before = plans(cursor)
         cursor.execute("""
             CREATE INDEX ON intake_bench (available_at,event_id) WHERE state='pending';
             ANALYZE intake_bench
         """)
         after = plans(cursor)
-    report["rows"] = 100000
-    report["pending"] = 1000
+    report["rows"] = args.rows
+    report["pending"] = args.rows // 100
     report["before"] = before
     report["after"] = after
     report["median_ms"] = {

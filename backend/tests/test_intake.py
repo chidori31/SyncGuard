@@ -84,3 +84,51 @@ def test_dead_delivery_replay_is_targeted_and_idempotent(database):
         assert process_one(db, now) == (event_id, "processed")
         assert not replay_dead(db, event_id, now)
         assert db.get(m.IntakeReceipt, event_id) is not None
+
+def test_versioned_queue_filters_and_paginates_without_exposing_other_integrations(database):
+    from app.db import get_session
+    from app.intake import accept_event, process_one
+    from app.main import app
+    from app.services import INTEGRATION_ID, seed
+    from fastapi.testclient import TestClient
+
+    with database.begin() as db:
+        integration, _ = seed(db)
+        foreign = m.Integration(
+            organization_id=integration.organization_id, name="Other integration",
+            source_connector_id=integration.source_connector_id,
+            target_connector_id=integration.target_connector_id,
+        )
+        db.add(foreign)
+        db.flush()
+        foreign_id = foreign.id
+        accept_event(db, foreign_id, "isolated-entry", {"entity_id": "private"})
+        for key in ["first", "second", "third"]:
+            accept_event(db, integration.id, key, {"entity_id": "5821"})
+        process_one(db, m.utcnow())
+        process_one(db, m.utcnow())
+
+    def sessions():
+        with database() as db:
+            yield db
+
+    app.dependency_overrides[get_session] = sessions
+    try:
+        with TestClient(app) as client:
+            path = f"/api/v1/integrations/{INTEGRATION_ID}/events"
+            first = client.get(path, params={"limit": 1}).json()
+            second = client.get(path, params={"limit": 2, "cursor": first["next_cursor"]}).json()
+            combined = first["items"] + second["items"]
+            assert len({item["id"] for item in combined}) == 3
+            assert second["next_cursor"] is None
+            assert {item["event_key"] for item in combined} == {"first", "second", "third"}
+            assert all("payload" not in item for item in combined)
+            inverse = client.get(path, params={"order": "desc"}).json()["items"]
+            assert inverse == list(reversed(combined))
+            processed = client.get(path, params={"state": "processed"}).json()["items"]
+            assert len(processed) == 1
+            assert client.get(path, params={"limit": 101}).status_code == 422
+            other_path = f"/api/v1/integrations/{foreign_id}/events"
+            assert client.get(other_path).status_code == 404
+    finally:
+        app.dependency_overrides.pop(get_session)

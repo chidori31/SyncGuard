@@ -6,12 +6,13 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.exc import OperationalError, SQLAlchemyError
 
-from app.api import router
+from app.api import intake_v1, router
 from app.core import event
 from app.db import engine
 
 app = FastAPI(title="SyncGuard", version="0.3.0")
 app.include_router(router)
+app.include_router(intake_v1)
 
 
 @app.middleware("http")

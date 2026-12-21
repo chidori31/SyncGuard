@@ -1,6 +1,7 @@
 from datetime import timezone
 from decimal import Decimal
 from typing import Annotated, Literal
+from uuid import UUID
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Response
 from pydantic import AwareDatetime, BaseModel, Field
@@ -14,6 +15,7 @@ from app.intake import EventConflict, accept_event
 from app.scenarios import SCENARIOS, Scenario
 
 router = APIRouter(prefix="/api")
+intake_v1 = APIRouter(prefix="/api/v1", tags=["intake"])
 DB = Annotated[Session, Depends(get_session)]
 
 
@@ -240,3 +242,39 @@ def ingest_event(integration_id: str, body: IntakeRequest, db: DB, response: Res
     db.commit()
     response.status_code = 201 if created else 200
     return {"event_id": event_id, "created": created}
+
+
+@intake_v1.post("/integrations/{integration_id}/events")
+def ingest_event_v1(integration_id: UUID, body: IntakeRequest, db: DB, response: Response):
+    if str(integration_id) != svc.INTEGRATION_ID:
+        raise HTTPException(404, "Integration not found")
+    return ingest_event(str(integration_id), body, db, response)
+
+
+@intake_v1.get("/integrations/{integration_id}/events")
+def list_events_v1(
+    integration_id: UUID,
+    db: DB,
+    state: Literal["pending", "processed", "dead"] | None = None,
+    order: Literal["asc", "desc"] = "asc",
+    cursor: UUID | None = None,
+    limit: int = Query(25, ge=1, le=100),
+):
+    """List metadata for the seeded demo integration in stable ID order."""
+    if str(integration_id) != svc.INTEGRATION_ID or db.get(m.Integration, str(integration_id)) is None:
+        raise HTTPException(404, "Integration not found")
+    event = m.IntakeEvent
+    delivery = m.IntakeDelivery
+    query = select(event.id, event.event_key, delivery.state, delivery.attempts, delivery.available_at).join(
+        delivery, delivery.event_id == event.id,
+    ).where(event.integration_id == str(integration_id))
+    if state is not None:
+        query = query.where(delivery.state == state)
+    if cursor is not None:
+        query = query.where(event.id > str(cursor) if order == "asc" else event.id < str(cursor))
+    query = query.order_by(event.id.asc() if order == "asc" else event.id.desc()).limit(limit + 1)
+    rows = db.execute(query).mappings().all()
+    return {
+        "items": [dict(row) for row in rows[:limit]],
+        "next_cursor": rows[limit - 1]["id"] if len(rows) > limit else None,
+    }
