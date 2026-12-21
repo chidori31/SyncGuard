@@ -227,3 +227,25 @@ def test_batch_rejects_all_rows_when_manual_reconciliation_supersedes_snapshot(d
             assert db.scalars(select(m.Incident)).all() == []
             assert all(row.attempts == 0 for row in db.scalars(select(m.IntakeDelivery)))
     assert updated
+
+def test_batch_failure_uses_one_connector_retry_budget_for_the_shared_read(database):
+    import httpx
+    from app.intake_reconciliation import process_reconciliation_batch
+
+    expected = prepare(database, 4)
+    attempts = []
+
+    def unavailable(request):
+        attempts.append(request.url.path)
+        return httpx.Response(503, json={"error": "temporary"})
+
+    with database.begin() as db:
+        result = process_reconciliation_batch(
+            db, m.utcnow(), "baseline", simulator_url="http://testserver",
+            http_transport=httpx.MockTransport(unavailable),
+        )
+        assert {event_id for event_id, state, reason in result
+                if state == "pending" and reason == "retry"} == expected
+        assert all(row.attempts == 1 for row in db.scalars(select(m.IntakeDelivery)))
+        assert db.scalars(select(m.IntakeReceipt)).all() == []
+    assert attempts == ["/bitrix/rest/crm.item.list"] * 3
