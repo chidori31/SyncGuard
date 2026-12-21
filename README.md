@@ -304,3 +304,10 @@ deadline without consuming the failure retry budget. Late notifications use
 current authoritative connector snapshots. After an abrupt worker exit before
 commit, PostgreSQL rolls back the claim, observation, incident and receipt; the
 next worker can safely claim the original event.
+
+The PostgreSQL parallel tests use four separate transactions with an
+overlapping first claim. Each accepted event appears once in the receipt
+table. A second test observes `pg_blocking_pids` while a reconciliation
+worker holds the demo advisory lock. Separate delivery rows can be claimed
+concurrently, but the demo reconciliation itself remains serialized,
+including the HTTP snapshot reads.
