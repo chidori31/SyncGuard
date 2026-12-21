@@ -313,3 +313,24 @@ reads HTTP snapshots before taking the advisory lock. Under the lock it checks
 that the demo anchor and last-check timestamp still agree with its starting
 view. A superseded snapshot is deferred without consuming a retry. The legacy
 manual demo endpoint keeps its original locking behavior.
+
+### Reproducing the parallel HTTP reconciliation benchmark
+
+Start only the disposable PostgreSQL service, set `TEST_DATABASE_URL` to its
+connection string, and create a detached worktree at the pre-change revision
+`fa7a126`. Use the same Python environment for both revisions:
+
+```powershell
+git worktree add --detach ../syncguard-lock-baseline fa7a126
+python tools/benchmark_parallel_reconciliation.py --backend ../syncguard-lock-baseline/backend --workers 4 --events 12 --delay-ms 100
+python tools/benchmark_parallel_reconciliation.py --backend backend --workers 4 --events 12 --delay-ms 100
+```
+
+The harness uses one disposable PostgreSQL schema per run and a loopback HTTP
+simulator. It adds the same delay to each HTTP request, warms up with one
+event, then enqueues a fixed burst of unique events across three demo deals.
+Worker start and final committed delivery determine elapsed queue time.
+Throughput is completed events divided by that elapsed time. The stale share
+is reported per handler attempt and per unique event. Repeats and HTTP
+requests are included, and the harness checks for exactly one receipt per
+event before dropping its own schema.
