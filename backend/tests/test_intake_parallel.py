@@ -93,7 +93,7 @@ def test_reconciliation_advisory_lock_serializes_queue_workers(database):
         result = {one.result(timeout=5)[0], two.result(timeout=5)[0]}
     assert result == expected
 
-def test_simulator_http_reads_hold_demo_lock_and_delivery_row(database):
+def test_simulator_http_reads_release_demo_lock_but_keep_delivery_row(database):
     import httpx
     from app.intake_reconciliation import reconcile_intake
     from app.simulator import app
@@ -120,4 +120,40 @@ def test_simulator_http_reads_hold_demo_lock_and_delivery_row(database):
         with database.begin() as db:
             assert process_one(db, m.utcnow(), apply=job) == (event_id, "processed")
     assert len(observed) >= 2
-    assert all(item == (False, None) for item in observed)
+    assert all(item == (True, None) for item in observed)
+
+def test_concurrent_newer_snapshot_prevents_stale_incident(database):
+    from datetime import timedelta
+
+    import httpx
+    from app.intake_reconciliation import reconcile_intake
+    from app.simulator import app
+    from fastapi.testclient import TestClient
+
+    event_id, = prepare(database, 1)
+    now = m.utcnow()
+    completed_newer = False
+
+    with TestClient(app) as service:
+        def dispatch(request):
+            nonlocal completed_newer
+            if request.url.path.startswith("/one-c/") and not completed_newer:
+                from app.services import run_demo
+
+                with database() as other_worker:
+                    result = run_demo(other_worker, scenario="healthy", now=now + timedelta(seconds=1))
+                assert result["status"] == "HEALTHY"
+                completed_newer = True
+            return service.request(request.method, str(request.url), content=request.content,
+                                   headers=request.headers)
+
+        job = reconcile_intake("baseline", simulator_url="http://testserver",
+                               http_transport=httpx.MockTransport(dispatch))
+        with database.begin() as db:
+            assert process_one(db, now, apply=job) == (event_id, "pending")
+            assert db.get(m.IntakeDelivery, event_id).attempts == 0
+            assert db.get(m.IntakeReceipt, event_id) is None
+            assert db.scalars(select(m.Incident)).all() == []
+            runs = db.scalars(select(m.CheckRun)).all()
+            assert [run.scenario for run in runs] == ["healthy"]
+    assert completed_newer

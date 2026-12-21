@@ -177,6 +177,37 @@ def reconcile(session, integration, rule, source, result, evidence, observation,
     return created
 
 
+class SnapshotSuperseded(Exception):
+    """A competing run changed the integration while evidence was collected."""
+
+
+def demo_anchor_for(session, connector_id, anchor, now):
+    if anchor is not None:
+        return anchor
+    saved = session.scalar(
+        select(m.ExternalEntity.normalized_data).where(
+            m.ExternalEntity.connector_id == connector_id,
+            m.ExternalEntity.external_id == "5821",
+        )
+    )
+    if saved is not None:
+        return NormalizedEntity.model_validate(saved).created_at + timedelta(hours=1)
+    return now - timedelta(minutes=10)
+
+
+def open_http_demo_connectors(stack, scenario, anchor, now, simulator_url, http_transport):
+    from app.connectors.http import Bitrix24Connector, OneCConnector
+    from app.core import settings
+
+    base = (simulator_url or settings().simulator_url).rstrip("/")
+    params = {"scenario": scenario, "anchor": anchor.isoformat(), "observed_at": now.isoformat()}
+    source = Bitrix24Connector(base + "/bitrix/rest/", params=params, allow_http=True, transport=http_transport)
+    stack.callback(source.close)
+    target = OneCConnector(base + "/one-c/odata/", params=params, allow_http=True, transport=http_transport)
+    stack.callback(target.close)
+    return source, target
+
+
 def run_demo(
     session,
     *,
@@ -189,6 +220,7 @@ def run_demo(
     source_external_id=None,
     intake_event_id=None,
     http_transport=None,
+    expected_snapshot=None,
 ):
     if scenario not in {item["id"] for item in SCENARIOS} or transport not in {"memory", "http"}:
         raise ValueError("Unsupported scenario or transport")
@@ -199,30 +231,18 @@ def run_demo(
         # Capture the production clock after lock acquisition; waiting runs cannot backdate newer state.
         now = explicit_now or m.utcnow()
         integration, rule = seed(session)
-        if integration.demo_anchor is None:
-            saved = session.scalar(
-                select(m.ExternalEntity).where(
-                    m.ExternalEntity.connector_id == integration.source_connector_id,
-                    m.ExternalEntity.external_id == "5821",
-                )
-            )
-            integration.demo_anchor = (
-                (NormalizedEntity.model_validate(saved.normalized_data).created_at + timedelta(hours=1))
-                if saved
-                else now - timedelta(minutes=10)
-            )
-        anchor = integration.demo_anchor
+        anchor = demo_anchor_for(session, integration.source_connector_id, integration.demo_anchor, now)
+        if expected_snapshot is not None and (
+            (anchor, integration.last_check) != expected_snapshot
+            or (integration.last_check is not None and now < integration.last_check)
+        ):
+            raise SnapshotSuperseded
+        integration.demo_anchor = anchor
         if source_connector is None or target_connector is None:
             if transport == "http":
-                from app.connectors.http import Bitrix24Connector, OneCConnector
-                from app.core import settings
-
-                base = (simulator_url or settings().simulator_url).rstrip("/")
-                params = {"scenario": scenario, "anchor": anchor.isoformat(), "observed_at": now.isoformat()}
-                default_source = Bitrix24Connector(base + "/bitrix/rest/", params=params, allow_http=True, transport=http_transport)
-                stack.callback(default_source.close)
-                default_target = OneCConnector(base + "/one-c/odata/", params=params, allow_http=True, transport=http_transport)
-                stack.callback(default_target.close)
+                default_source, default_target = open_http_demo_connectors(
+                    stack, scenario, anchor, now, simulator_url, http_transport
+                )
             else:
                 default_source, default_target = fixture(scenario, anchor, now)
             source_connector = source_connector or default_source

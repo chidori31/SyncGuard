@@ -296,8 +296,8 @@ Select the scenario only at the operator CLI. The event triggers a fresh
 read of both simulator snapshots; amounts in the intake event do not override
 connector evidence. Incomplete lookups and pending outcomes consume the
 existing retry budget. A definitive observation carries the intake event ID.
-The observation, incident and receipt commit together. The bounded HTTP
-reads run inside the worker transaction in this lab.
+The observation, incident and receipt commit together. The bounded HTTP reads run while the worker still owns the delivery row.
+The reconciliation advisory lock is acquired only after both snapshots are captured.
 
 A pending outcome with a known synchronization deadline is rescheduled to that
 deadline without consuming the failure retry budget. Late notifications use
@@ -308,6 +308,8 @@ next worker can safely claim the original event.
 The PostgreSQL parallel tests use four separate transactions with an
 overlapping first claim. Each accepted event appears once in the receipt
 table. A second test observes `pg_blocking_pids` while a reconciliation
-worker holds the demo advisory lock. Separate delivery rows can be claimed
-concurrently, but the demo reconciliation itself remains serialized,
-including the HTTP snapshot reads.
+worker holds the demo advisory lock. Separate delivery rows can be claimed concurrently. Queued demo reconciliation
+reads HTTP snapshots before taking the advisory lock. Under the lock it checks
+that the demo anchor and last-check timestamp still agree with its starting
+view. A superseded snapshot is deferred without consuming a retry. The legacy
+manual demo endpoint keeps its original locking behavior.
