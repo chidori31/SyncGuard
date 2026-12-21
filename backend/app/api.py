@@ -240,4 +240,3 @@ def ingest_event(integration_id: str, body: IntakeRequest, db: DB, response: Res
     db.commit()
     response.status_code = 201 if created else 200
     return {"event_id": event_id, "created": created}
-
