@@ -157,3 +157,73 @@ def test_concurrent_newer_snapshot_prevents_stale_incident(database):
             runs = db.scalars(select(m.CheckRun)).all()
             assert [run.scenario for run in runs] == ["healthy"]
     assert completed_newer
+
+def test_batch_shares_http_snapshot_and_excludes_late_arrivals(database):
+    import httpx
+    from app.intake_reconciliation import process_reconciliation_batch
+    from app.simulator import app
+    from fastapi.testclient import TestClient
+
+    expected = prepare(database, 4)
+    calls = []
+    late = None
+
+    with TestClient(app) as service:
+        def dispatch(request):
+            nonlocal late
+            calls.append(request.url.path)
+            if late is None:
+                with database.begin() as other:
+                    assert process_reconciliation_batch(other, m.utcnow(), "baseline") == []
+                    late, _ = accept_event(other, integration_id,
+                                           "arrived-during-read", {"entity_id": "5821"})
+            return service.request(request.method, str(request.url), content=request.content,
+                                   headers=request.headers)
+
+        with database.begin() as db:
+            integration_id = seed(db)[0].id
+            results = process_reconciliation_batch(
+                db, m.utcnow(), "baseline", simulator_url="http://testserver",
+                http_transport=httpx.MockTransport(dispatch),
+            )
+        assert {event_id for event_id, state, reason in results
+                if state == "processed" and reason is None} == expected
+        assert calls.count("/bitrix/rest/crm.item.list") == 2
+        assert calls.count("/one-c/odata/Document_CustomerOrder") == 1
+        with database.begin() as db:
+            assert db.get(m.IntakeDelivery, late).state == "pending"
+            assert db.get(m.IntakeReceipt, late) is None
+            assert set(db.scalars(select(m.IntakeReceipt.event_id))) == expected
+
+
+def test_batch_rejects_all_rows_when_manual_reconciliation_supersedes_snapshot(database):
+    import httpx
+    from app.intake_reconciliation import process_reconciliation_batch
+    from app.services import run_demo
+    from app.simulator import app
+    from fastapi.testclient import TestClient
+
+    expected = prepare(database, 3)
+    updated = False
+
+    with TestClient(app) as service:
+        def dispatch(request):
+            nonlocal updated
+            if not updated and request.url.path.startswith("/one-c/"):
+                with database() as other:
+                    assert run_demo(other, scenario="healthy")["status"] == "HEALTHY"
+                updated = True
+            return service.request(request.method, str(request.url), content=request.content,
+                                   headers=request.headers)
+
+        with database.begin() as db:
+            results = process_reconciliation_batch(
+                db, m.utcnow(), "baseline", simulator_url="http://testserver",
+                http_transport=httpx.MockTransport(dispatch),
+            )
+            assert {event_id for event_id, state, reason in results
+                    if state == "pending" and reason == "stale"} == expected
+            assert db.scalars(select(m.IntakeReceipt)).all() == []
+            assert db.scalars(select(m.Incident)).all() == []
+            assert all(row.attempts == 0 for row in db.scalars(select(m.IntakeDelivery)))
+    assert updated

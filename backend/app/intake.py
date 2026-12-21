@@ -15,8 +15,9 @@ class RetryableProcessingError(Exception):
 
 
 class DeferredProcessing(Exception):
-    def __init__(self, available_at):
+    def __init__(self, available_at, *, reason="deadline"):
         self.available_at = available_at
+        self.reason = reason
 
 
 def accept_event(db, integration_id, key, payload):
@@ -45,27 +46,41 @@ def record_receipt(db, event_id, now):
     ).on_conflict_do_nothing(index_elements=["event_id"]))
 
 
-def process_one(db, now, apply=record_receipt):
-    """Run one DB-only handler inside the caller's transaction."""
-    row = db.scalar(select(m.IntakeDelivery).where(
+def claim_ready(db, now, *, integration_id=None, limit=1):
+    query = select(m.IntakeDelivery).where(
         m.IntakeDelivery.state == "pending", m.IntakeDelivery.available_at <= now,
-    ).order_by(m.IntakeDelivery.available_at, m.IntakeDelivery.event_id)
-        .with_for_update(skip_locked=True).limit(1))
-    if row is None:
+    )
+    if integration_id is not None:
+        query = query.join(m.IntakeEvent).where(m.IntakeEvent.integration_id == integration_id)
+    return db.scalars(query.order_by(m.IntakeDelivery.available_at, m.IntakeDelivery.event_id)
+        .with_for_update(of=m.IntakeDelivery, skip_locked=True).limit(limit)).all()
+
+
+def process_one(db, now, apply=record_receipt):
+    """Claim and process a delivery inside the caller's transaction."""
+    rows = claim_ready(db, now)
+    if not rows:
         return None
+    return process_claimed(db, rows[0], now, apply)[:2]
+
+
+def process_claimed(db, row, now, apply):
+    reason = None
     row.attempts += 1
     try:
         with db.begin_nested():
             apply(db, row.event_id, now)
     except DeferredProcessing as deferred:
+        reason = deferred.reason
         row.attempts -= 1
         row.available_at = max(deferred.available_at, now + timedelta(seconds=2))
     except RetryableProcessingError:
+        reason = "retry"
         row.state = "dead" if row.attempts >= 3 else "pending"
         row.available_at = now + timedelta(seconds=2 ** row.attempts)
     else:
         row.state = "processed"
-    return row.event_id, row.state
+    return row.event_id, row.state, reason
 
 def replay_dead(db, event_id, now):
     """Reset only the requested failed delivery, preserving the original event."""

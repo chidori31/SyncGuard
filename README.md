@@ -334,3 +334,12 @@ Throughput is completed events divided by that elapsed time. The stale share
 is reported per handler attempt and per unique event. Repeats and HTTP
 requests are included, and the harness checks for exactly one receipt per
 event before dropping its own schema.
+
+The queued demo worker now collects one snapshot for up to 16 ready events of
+the demo integration. A separate nonblocking capture lock prevents competing
+collectors for that integration. Events that arrive during collection are
+excluded from the batch. The reconciliation lock and freshness precondition
+still protect application; a newer manual reconciliation defers the batch
+without spending retry attempts. HTTP failure is shared by the batch and each
+delivery retains its own retry budget and receipt. The collector does not
+cache snapshots across transactions.

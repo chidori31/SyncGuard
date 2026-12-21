@@ -4,7 +4,7 @@ import argparse
 
 from app.db import SessionLocal
 from app.intake import process_one, replay_dead
-from app.intake_reconciliation import reconcile_intake
+from app.intake_reconciliation import process_reconciliation_batch
 from app.models import utcnow
 from app.scenarios import SCENARIOS
 
@@ -22,7 +22,7 @@ def main():
                 parser.exit(1, "Event is missing or not eligible for replay\n")
             result = (args.replay_dead, "pending")
         elif args.reconcile_demo:
-            result = process_one(db, utcnow(), apply=reconcile_intake(args.reconcile_demo))
+            result = process_reconciliation_batch(db, utcnow(), args.reconcile_demo)
         else:
             result = process_one(db, utcnow())
     print(result or "No pending event")

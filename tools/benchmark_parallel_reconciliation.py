@@ -63,10 +63,9 @@ def delayed_simulator(app, delay, stats):
 
 def run(args):
     sys.path.insert(0, str(args.backend.resolve()))
-    from app import models
+    from app import intake_reconciliation, models
     from app.db import Base
     from app.intake import DeferredProcessing, accept_event, process_one
-    from app.intake_reconciliation import reconcile_intake
     from app.services import seed
     from app.simulator import app
 
@@ -84,13 +83,17 @@ def run(args):
     try:
         Base.metadata.create_all(engine)
         with delayed_simulator(app, args.delay_ms / 1000, stats) as simulator:
-            handler = reconcile_intake("baseline", simulator_url=simulator)
+            handler = intake_reconciliation.reconcile_intake("baseline", simulator_url=simulator)
+            batch = getattr(intake_reconciliation, "process_reconciliation_batch", None)
             with sessions.begin() as db:
                 integration, _ = seed(db)
                 integration_id = integration.id
                 accept_event(db, integration_id, "warmup", {"entity_id": "5821"})
             with sessions.begin() as db:
-                assert process_one(db, models.utcnow(), apply=handler)[1] == "processed"
+                if batch is not None:
+                    assert batch(db, models.utcnow(), "baseline", simulator_url=simulator)[0][1] == "processed"
+                else:
+                    assert process_one(db, models.utcnow(), apply=handler)[1] == "processed"
             stats.update(requests=0, peak_inflight=0)
 
             with sessions.begin() as db:
@@ -120,6 +123,14 @@ def run(args):
                         stale_ids.add(event_id)
                     raise
 
+            def count_batch(results):
+                nonlocal attempts, stale
+                attempts += len(results)
+                for event_id, _, reason in results:
+                    if reason == "stale":
+                        stale += 1
+                        stale_ids.add(event_id)
+
             def worker():
                 start_gate.wait()
                 while perf_counter() < deadline:
@@ -127,16 +138,23 @@ def run(args):
                         if len(completed) == args.events:
                             return
                     with sessions.begin() as db:
-                        result = process_one(db, models.utcnow(), apply=apply)
-                    if result is None:
+                        if batch is not None:
+                            results = batch(db, models.utcnow(), "baseline", simulator_url=simulator)
+                        else:
+                            result = process_one(db, models.utcnow(), apply=apply)
+                            results = [(*result, None)] if result else []
+                    if not results:
                         sleep(0.025)
-                    elif result[1] == "processed":
-                        with lock:
-                            if result[0] in completed:
-                                raise RuntimeError("Duplicate completion")
-                            completed[result[0]] = perf_counter()
-                    elif result[1] != "pending":
-                        raise RuntimeError(f"Unexpected delivery state: {result[1]}")
+                    with lock:
+                        if batch is not None:
+                            count_batch(results)
+                        for event_id, state, _ in results:
+                            if state == "processed":
+                                if event_id in completed:
+                                    raise RuntimeError("Duplicate completion")
+                                completed[event_id] = perf_counter()
+                            elif state != "pending":
+                                raise RuntimeError(f"Unexpected delivery state: {state}")
                 raise TimeoutError("Queue failed to drain")
 
             with ThreadPoolExecutor(args.workers) as pool:
@@ -157,6 +175,7 @@ def run(args):
                 "revision": subprocess.check_output(
                     ["git", "-C", str(args.backend), "rev-parse", "HEAD"], text=True
                 ).strip(),
+                "delivery_mode": "batch" if batch is not None else "single",
                 "integration_count": 1, "entity_ids": ["5821", "5822", "5823"],
                 "postgres": version, "workers": args.workers, "events": args.events,
                 "delay_ms_per_http_request": args.delay_ms, "warmup_events": 1,
