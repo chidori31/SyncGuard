@@ -232,7 +232,7 @@ def ingest_event(integration_id: str, body: IntakeRequest, db: DB, response: Res
         raise HTTPException(404, "Integration not found")
     payload = body.model_dump(mode="json", exclude={"event_key"})
     payload["occurred_at"] = body.occurred_at.astimezone(timezone.utc).isoformat()
-    payload["amount"] = format(body.amount, ".2f")
+    payload["amount"] = format(body.amount if body.amount else Decimal(0), ".2f")
     try:
         event_id, created = accept_event(db, integration_id, body.event_key, payload)
     except EventConflict:

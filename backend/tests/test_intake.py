@@ -30,7 +30,18 @@ def test_concurrent_intake_and_worker_recovery(database):
             assert sorted(res.status_code for res in responses) == [200, 200, 200, 201]
             ids = {res.json()["event_id"] for res in responses}
             event_id, = ids
+            equivalent = payload | {"amount": "17", "occurred_at": "2026-01-01T07:00:00Z"}
+            assert client.post(path, json=equivalent).json() == {"event_id": event_id, "created": False}
             assert client.post(path, json=payload | {"amount": "18.00"}).status_code == 409
+
+            zero = payload | {"event_key": "zero", "amount": "-0.00"}
+            assert client.post(path, json=zero).status_code == 201
+            assert client.post(path, json=zero | {"amount": "0"}).status_code == 200
+            with database.begin() as db:
+                zero_id = db.scalar(select(m.IntakeEvent.id).where(m.IntakeEvent.event_key == "zero"))
+                db.delete(db.get(m.IntakeDelivery, zero_id))
+                db.flush()
+                db.delete(db.get(m.IntakeEvent, zero_id))
     finally:
         app.dependency_overrides.pop(get_session)
 
