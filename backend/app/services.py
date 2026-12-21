@@ -451,6 +451,10 @@ def integration_data(session, row):
             m.Incident.status.in_(ACTIVE),
         )
     ).all()
+    return integration_summary(row, active)
+
+
+def integration_summary(row, active):
     return {
         "id": row.id,
         "name": row.name,

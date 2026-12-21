@@ -69,10 +69,15 @@ def rule_data(row, integration):
 
 @router.get("/integrations")
 def integrations(db: DB, principal: Identity):
-    return [
-        svc.integration_data(db, row)
-        for row in db.scalars(select(m.Integration).where(m.Integration.organization_id == principal.organization_id))
-    ]
+    rows = db.scalars(select(m.Integration).where(m.Integration.organization_id == principal.organization_id)).all()
+    if not rows:
+        return []
+    grouped = {}
+    for incident in db.scalars(select(m.Incident).where(
+        m.Incident.organization_id == principal.organization_id, m.Incident.status.in_(svc.ACTIVE)
+    )):
+        grouped.setdefault(incident.integration_id, []).append(incident)
+    return [svc.integration_summary(row, grouped.get(row.id, [])) for row in rows]
 
 
 @router.get("/integrations/{integration_id}")
@@ -147,10 +152,12 @@ def acknowledge(incident_id: str, body: StatusUpdate, db: DB, principal: Operato
 
 @router.get("/rules")
 def rules(db: DB, principal: Identity):
-    return [
-        rule_data(row, db.get(m.Integration, row.integration_id))
-        for row in db.scalars(select(m.BusinessRule).where(m.BusinessRule.organization_id == principal.organization_id))
-    ]
+    pairs = select(m.BusinessRule, m.Integration).join(
+        m.Integration,
+        (m.Integration.id == m.BusinessRule.integration_id)
+        & (m.Integration.organization_id == m.BusinessRule.organization_id),
+    ).where(m.BusinessRule.organization_id == principal.organization_id)
+    return [rule_data(rule, integration) for rule, integration in db.execute(pairs)]
 
 
 class DemoRequest(BaseModel):
