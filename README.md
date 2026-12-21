@@ -399,3 +399,7 @@ cache snapshots across transactions.
 ### HTTP lab
 
 Run tools/verify_intake_http.py with TEST_DATABASE_URL pointing at the disposable lab PostgreSQL and SYNCGUARD_NETWORK_FAULT set to refused, disconnect or timeout. Each invocation uses a fresh schema and loopback endpoint. It checks pending without an open incident, retry to OPEN and subsequent RESOLVED. Leave the fault unset for the simulator outage.
+
+### Worker crash matrix
+
+Use a disposable TEST_DATABASE_URL and run python -m pytest -v backend/tests/test_intake_reconciliation.py -k worker_death. A child process flushes a receipt and incident in PostgreSQL. Four cases cover self-exit and external termination either before commit or after commit. External termination waits for a barrier and checks visibility plus the transaction advisory lock from another session. Before commit the retry must create exactly one receipt and incident. After commit no further batch may be claimed. HTTP uses the in-process simulator in this test.

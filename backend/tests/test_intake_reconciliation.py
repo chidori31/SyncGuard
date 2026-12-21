@@ -122,10 +122,12 @@ def test_late_event_uses_current_snapshot_not_its_historical_amount(database):
 
 
 @pytest.mark.parametrize("after_commit", [False, True], ids=["before-commit", "after-commit"])
-def test_worker_death_preserves_delivery_transaction(database, after_commit):
+@pytest.mark.parametrize("external", [False, True], ids=["exit", "kill"])
+def test_worker_death_preserves_delivery_transaction(database, after_commit, external, tmp_path):
     import os
     import subprocess
     import sys
+    import time
 
     from app.intake import accept_event
     from sqlalchemy import text
@@ -136,6 +138,15 @@ def test_worker_death_preserves_delivery_transaction(database, after_commit):
         schema = db.scalar(text("SELECT current_schema()"))
     script = """
 import os
+import time
+from pathlib import Path
+
+def crash(code):
+    if os.environ["KILL_BARRIER"]:
+        Path(os.environ["KILL_BARRIER"]).touch()
+        time.sleep(60)
+    os._exit(code)
+
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 from app import models
@@ -156,14 +167,35 @@ with Session(engine) as db, db.begin(), TestClient(app) as service:
     assert db.get(models.IntakeReceipt, os.environ["INTAKE_TEST_EVENT"]) is not None
     assert db.query(models.Incident).count() == 1
     if os.environ["INTAKE_TEST_AFTER_COMMIT"] == "0":
-        os._exit(79)
-os._exit(80)
+        crash(79)
+crash(80)
 """
-    result = subprocess.run([sys.executable, "-c", script],
-                            env={**os.environ, "INTAKE_TEST_SCHEMA": schema,
-                                 "INTAKE_TEST_EVENT": event_id, "INTAKE_TEST_AFTER_COMMIT": str(int(after_commit))},
-                            cwd=Path(__file__).resolve().parents[1], timeout=30, check=False)
-    assert result.returncode == (80 if after_commit else 79)
+    barrier = tmp_path / "ready"
+    env = {**os.environ, "INTAKE_TEST_SCHEMA": schema, "INTAKE_TEST_EVENT": event_id,
+           "INTAKE_TEST_AFTER_COMMIT": str(int(after_commit)), "KILL_BARRIER": str(barrier) if external else ""}
+    with subprocess.Popen([sys.executable, "-c", script], env=env, cwd=Path(__file__).resolve().parents[1]) as proc:
+        try:
+            if external:
+                from app.intake_reconciliation import DEMO_CAPTURE_LOCK_ID
+
+                deadline = time.monotonic() + 30
+                while not barrier.exists():
+                    assert proc.poll() is None and time.monotonic() < deadline
+                    time.sleep(0.05)
+                with database.begin() as db:
+                    acquired = db.scalar(text("select pg_try_advisory_xact_lock(:k)"), {"k": DEMO_CAPTURE_LOCK_ID})
+                    assert acquired is after_commit
+                    assert (db.get(m.IntakeReceipt, event_id) is not None) is after_commit
+                proc.kill()
+                assert proc.wait(timeout=10) != 0
+            else:
+                assert proc.wait(timeout=30) == (80 if after_commit else 79)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+    if external:
+        with database.begin() as db:
+            assert db.scalar(text("select pg_try_advisory_xact_lock(:k)"), {"k": DEMO_CAPTURE_LOCK_ID})
     if after_commit:
         from app.intake_reconciliation import process_reconciliation_batch
 
