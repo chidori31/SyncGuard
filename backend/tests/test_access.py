@@ -53,10 +53,15 @@ def test_tenant_scope_and_roles_across_both_intake_routes(database, monkeypatch)
               "amount": "184000", "currency": "RUB"}
     with TestClient(app) as client:
         for headers in ({}, {"Authorization": "Bearer invalid"}, removed):
+            assert client.get("/api/session", headers=headers).status_code == 401
             denied = client.get("/api/integrations", headers=headers)
             assert denied.status_code == 401
             assert denied.headers["WWW-Authenticate"] == "Bearer"
 
+        assert client.get("/api/session", headers=other).json() == {
+            "organization": "Second test organization", "role": "operator", "demo": False,
+        }
+        assert client.get("/api/session", headers=viewer).json()["role"] == "viewer"
         assert [row["id"] for row in client.get("/api/integrations", headers=other).json()] == [integration_id]
         assert client.get("/api/dashboard", headers=other).json()["open_incidents"] == 0
         assert client.get("/api/incidents", headers=other).json() == []

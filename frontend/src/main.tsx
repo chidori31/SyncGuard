@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { api } from "./api";
+import { api, ApiError, setBearer } from "./api";
 import {
   Activity,
   ArrowDownUp,
@@ -36,6 +36,7 @@ type Integration = {
   business_value_at_risk: string;
 };
 type Incident = {
+  integration_id: string;
   id: string;
   title: string;
   description: string;
@@ -153,7 +154,70 @@ function Empty({ children }: { children: React.ReactNode }) {
   );
 }
 
-function App() {
+type Session = {
+  role: "viewer" | "operator";
+  demo: boolean;
+  organization: string;
+};
+function Login() {
+  const [session, start] = useState<Session>();
+  const [message, setMessage] = useState("");
+  const [busy, setBusy] = useState(true);
+  async function enter(value: string, signal?: AbortSignal) {
+    setBusy(true);
+    setBearer(value);
+    try {
+      const info = await api<Session>("/api/session", { signal });
+      if (!signal?.aborted) start(info);
+    } catch (e) {
+      if (!signal?.aborted) {
+        setBearer("");
+        setMessage(
+          e instanceof ApiError && e.code === "UNAUTHORIZED"
+            ? value
+              ? "Ключ не принят."
+              : "Введите ключ доступа."
+            : "Не удалось подключиться к серверу.",
+        );
+      }
+    } finally {
+      if (!signal?.aborted) setBusy(false);
+    }
+  }
+  useEffect(() => {
+    const c = new AbortController();
+    void enter("", c.signal);
+    return () => c.abort();
+  }, []);
+  if (session) return <App session={session} />;
+  return (
+    <main className="sg-login">
+      <h1>SyncGuard</h1>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          const input = e.currentTarget.elements.namedItem(
+            "token",
+          ) as HTMLInputElement;
+          void enter(input.value.trim());
+          input.value = "";
+        }}
+      >
+        <label>
+          Ключ доступа
+          <input type="password" autoComplete="off" name="token" required />
+        </label>
+        <button className="primary" disabled={busy}>
+          Войти
+        </button>
+        <p role="status">{busy ? "Подключение…" : message}</p>
+      </form>
+    </main>
+  );
+}
+function App({ session }: { session: Session }) {
+  const { demo, role, organization } = session;
+  const operator = role === "operator";
   const [route, setRoute] = useState(location.hash.slice(1) || "/");
   const [data, setData] = useState<Data | null>(null);
   const [error, setError] = useState("");
@@ -298,7 +362,9 @@ function App() {
                     {i.title}
                   </a>
                   <span className="subline">
-                    Bitrix24 → 1С <span>•</span> {date(i.detected_at)}
+                    {data?.integrations.find((x) => x.id === i.integration_id)
+                      ?.name ?? "Интеграция"}{" "}
+                    <span>•</span> {date(i.detected_at)}
                   </span>
                 </td>
                 <td>
@@ -330,7 +396,7 @@ function App() {
         <Empty>
           {data?.incidents.length
             ? "Нет инцидентов по выбранным фильтрам."
-            : "Инцидентов пока нет. Запустите демо-проверку."}
+            : "Инцидентов пока нет."}
         </Empty>
       )}
     </div>
@@ -349,23 +415,25 @@ function App() {
         </div>
         <Badge value={i.status} />
       </div>
-      <div className="system-flow">
-        <div>
-          <span className="system-logo bitrix">b24</span>
-          <strong>Bitrix24</strong>
-          <small>Демо-коннектор</small>
+      {demo && (
+        <div className="system-flow">
+          <div>
+            <span className="system-logo bitrix">b24</span>
+            <strong>Bitrix24</strong>
+            <small>Демо-коннектор</small>
+          </div>
+          <div className="flow-line">
+            <span />
+            <ArrowRight size={19} />
+            <span />
+          </div>
+          <div>
+            <span className="system-logo onec">1C</span>
+            <strong>1С:Предприятие</strong>
+            <small>Демо-коннектор</small>
+          </div>
         </div>
-        <div className="flow-line">
-          <span />
-          <ArrowRight size={19} />
-          <span />
-        </div>
-        <div>
-          <span className="system-logo onec">1C</span>
-          <strong>1С:Предприятие</strong>
-          <small>Демо-коннектор</small>
-        </div>
-      </div>
+      )}
       <div className={`integration-notice ${i.status.toLowerCase()}`}>
         <TriangleAlert size={16} />
         <span>
@@ -403,9 +471,9 @@ function App() {
           SyncGuard
         </a>
         <div className="workspace">
-          <span className="workspace-avatar">Д</span>
+          <span className="workspace-avatar">{organization.slice(0, 1)}</span>
           <div>
-            <strong>Демо-компания</strong>
+            <strong>{organization}</strong>
             <small>Рабочее пространство</small>
           </div>
           <span className="demo-dot" />
@@ -439,8 +507,10 @@ function App() {
         <div className="sidebar-bottom">
           <span className="demo-avatar">SG</span>
           <div>
-            <strong>Локальное демо</strong>
-            <small>HTTP / Memory · v0.3</small>
+            <strong>
+              {demo ? "Локальное демо" : operator ? "Оператор" : "Просмотр"}
+            </strong>
+            <small>{demo ? "HTTP / Memory · v0.3" : organization}</small>
           </div>
         </div>
       </aside>
@@ -451,8 +521,19 @@ function App() {
             <strong>{detailId ? "Инцидент" : page?.label || "Страница"}</strong>
           </div>
           <span className="environment">
-            <i /> Демо-среда
+            <i /> {demo ? "Демо-среда" : operator ? "Оператор" : "Просмотр"}
           </span>
+          {!demo && (
+            <button
+              className="secondary"
+              onClick={() => {
+                setBearer("");
+                location.reload();
+              }}
+            >
+              Выйти
+            </button>
+          )}
         </header>
         <main>
           <div className="page-heading">
@@ -469,11 +550,13 @@ function App() {
                 {detailId
                   ? "Факты, бизнес-правило и история обнаружения."
                   : page?.path === "/events"
-                    ? "Откройте событие, чтобы проверить попытки доставки или вернуть его в очередь."
+                    ? operator
+                      ? "Откройте событие, чтобы проверить попытки доставки или вернуть его в очередь."
+                      : "Откройте событие, чтобы посмотреть время и число попыток доставки."
                     : "Техническое соединение работает. А бизнес-процесс?"}
               </p>
             </div>
-            {page?.path !== "/events" && (
+            {demo && page?.path !== "/events" && (
               <button className="primary" disabled={busy} onClick={run}>
                 {busy ? (
                   <RefreshCw className="spin" size={17} />
@@ -484,7 +567,7 @@ function App() {
               </button>
             )}
           </div>
-          {(route === "/" || route === "/integrations") && (
+          {demo && (route === "/" || route === "/integrations") && (
             <IntegrationLab
               scenario={scenario}
               transport={transport}
@@ -589,49 +672,49 @@ function App() {
                   data.integrations.map(integrationCard)
                 ) : (
                   <div className="panel">
-                    <Empty>
-                      Запустите демо: создадим интеграцию и проверим три сделки.
-                    </Empty>
+                    <Empty>Нет подключённых интеграций.</Empty>
                   </div>
                 )}
-                <article className="panel rule-summary">
-                  <div className="rule-label">
-                    <FileCheck2 size={17} /> БИЗНЕС-ПРАВИЛО
-                  </div>
-                  <h3>
-                    Сделка закрыта.
-                    <br />
-                    Заказ должен появиться.
-                  </h3>
-                  <p>
-                    Каждая успешная сделка в Bitrix24 должна стать заказом в 1С
-                    в течение пяти минут.
-                  </p>
-                  <div className="rule-step">
-                    <span>01</span>
-                    <div>
-                      <strong>Сделка → WON</strong>
-                      <small>Событие в исходной системе</small>
+                {demo && (
+                  <article className="panel rule-summary">
+                    <div className="rule-label">
+                      <FileCheck2 size={17} /> БИЗНЕС-ПРАВИЛО
                     </div>
-                    <Check size={16} />
-                  </div>
-                  <div className="rule-step">
-                    <span>02</span>
-                    <div>
-                      <strong>Заказ → существует</strong>
-                      <small>Сумма и ссылка совпадают</small>
+                    <h3>
+                      Сделка закрыта.
+                      <br />
+                      Заказ должен появиться.
+                    </h3>
+                    <p>
+                      Каждая успешная сделка в Bitrix24 должна стать заказом в
+                      1С в течение пяти минут.
+                    </p>
+                    <div className="rule-step">
+                      <span>01</span>
+                      <div>
+                        <strong>Сделка → WON</strong>
+                        <small>Событие в исходной системе</small>
+                      </div>
+                      <Check size={16} />
                     </div>
-                    <Clock3 size={16} />
-                  </div>
-                  <div className="rule-bottom">
-                    <span>
-                      <Clock3 size={14} /> SLA · 5 минут
-                    </span>
-                    <a href="#/rules">
-                      Правила <ArrowRight size={14} />
-                    </a>
-                  </div>
-                </article>
+                    <div className="rule-step">
+                      <span>02</span>
+                      <div>
+                        <strong>Заказ → существует</strong>
+                        <small>Сумма и ссылка совпадают</small>
+                      </div>
+                      <Clock3 size={16} />
+                    </div>
+                    <div className="rule-bottom">
+                      <span>
+                        <Clock3 size={14} /> SLA · 5 минут
+                      </span>
+                      <a href="#/rules">
+                        Правила <ArrowRight size={14} />
+                      </a>
+                    </div>
+                  </article>
+                )}
               </div>
               <section className="panel incidents-panel">
                 <div className="panel-heading">
@@ -652,13 +735,17 @@ function App() {
             </>
           )}
           {data && page?.path === "/events" && (
-            <EventLog integrations={data.integrations} key={version} />
+            <EventLog
+              operator={operator}
+              integrations={data.integrations}
+              key={version}
+            />
           )}
           {data && !detailId && page?.path === "/integrations" && (
             <div className="integrations-grid">
               {data.integrations.map(integrationCard)}
               {!data.integrations.length && (
-                <Empty>Запустите демо-проверку для создания интеграции.</Empty>
+                <Empty>Нет подключённых интеграций.</Empty>
               )}
             </div>
           )}
@@ -701,7 +788,7 @@ function App() {
                     <div>
                       <small>ЕСЛИ</small>
                       <h3>Deal.status = {rule.source_condition.status}</h3>
-                      <p>Сделка завершена в Bitrix24</p>
+                      <p>Условие в исходной системе</p>
                     </div>
                     <ArrowRight />
                     <div>
@@ -719,9 +806,7 @@ function App() {
                   </div>
                 </article>
               ))}
-              {!data.rules.length && (
-                <Empty>Правило появится после запуска демо.</Empty>
-              )}
+              {!data.rules.length && <Empty>Правил пока нет.</Empty>}
             </div>
           )}
           {detailId && detailLoading && (
@@ -738,7 +823,7 @@ function App() {
                     <Badge value={detail.severity} />{" "}
                     <Badge value={detail.status} />
                   </div>
-                  {detail.status === "OPEN" && (
+                  {operator && detail.status === "OPEN" && (
                     <button className="secondary" onClick={ack} disabled={busy}>
                       <Check size={16} /> Взять в работу
                     </button>
@@ -836,7 +921,9 @@ function App() {
           )}
           <footer>
             <span>SyncGuard</span>
-            <span>Демо Bitrix24 ↔ 1С · Проверка по запросу</span>
+            <span>
+              {demo ? "Демо Bitrix24 ↔ 1С · Проверка по запросу" : organization}
+            </span>
             <a
               href="/openapi.json"
               target="_blank"
@@ -868,7 +955,7 @@ function EvidenceView({
       <div className="detail-grid">
         <section className="panel padded">
           <div className="evidence-heading">
-            <span className="system-logo bitrix small-logo">b24</span>
+            <span className="system-logo bitrix small-logo">01</span>
             <h3>Исходная сделка #{e.source_entity.external_id}</h3>
             <Badge value={e.connector_health.source ? "HEALTHY" : "UNKNOWN"} />
           </div>
@@ -898,8 +985,8 @@ function EvidenceView({
         </section>
         <section className="panel padded">
           <div className="evidence-heading">
-            <span className="system-logo onec small-logo">1C</span>
-            <h3>Поиск заказа в 1С</h3>
+            <span className="system-logo onec small-logo">02</span>
+            <h3>Поиск в целевой системе</h3>
             <Badge value={e.connector_health.target ? "HEALTHY" : "UNKNOWN"} />
           </div>
           <dl>
@@ -934,6 +1021,6 @@ function EvidenceView({
 
 createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
-    <App />
+    <Login />
   </React.StrictMode>,
 );

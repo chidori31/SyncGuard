@@ -1,4 +1,5 @@
 type ErrorCode =
+  | "UNAUTHORIZED"
   | "NOT_FOUND"
   | "CONFLICT"
   | "UNAVAILABLE"
@@ -14,6 +15,11 @@ export class ApiError extends Error {
     this.name = "ApiError";
     this.code = code;
   }
+}
+
+let bearer = "";
+export function setBearer(value: string) {
+  bearer = value;
 }
 
 export async function api<T>(
@@ -32,8 +38,18 @@ export async function api<T>(
     controller.abort();
   }, options.timeoutMs ?? 60000);
   try {
-    const response = await fetch(path, { ...init, signal: controller.signal });
+    const headers = new Headers(init?.headers);
+    if (bearer && path.startsWith("/api/"))
+      headers.set("Authorization", "Bearer " + bearer);
+    const response = await fetch(path, {
+      ...init,
+      headers,
+      redirect: "error",
+      signal: controller.signal,
+    });
     if (!response.ok) {
+      if (response.status === 401)
+        throw new ApiError("UNAUTHORIZED", "Проверьте ключ доступа.");
       if (response.status === 404)
         throw new ApiError("NOT_FOUND", "Запись не найдена. Обновите список.");
       if (response.status === 409)

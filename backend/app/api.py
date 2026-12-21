@@ -315,3 +315,9 @@ def replay_event_v1(integration_id: UUID, event_id: UUID, db: DB, principal: Ope
         raise HTTPException(409, "Delivery not eligible for replay")
     db.commit()
     return {"event_id": str(event_id), "state": "pending"}
+
+
+@router.get("/session")
+def session_info(principal: Identity, db: DB):
+    org = db.get(m.Organization, principal.organization_id)
+    return {"role": principal.role, "demo": principal.demo, "organization": org.name if org else "Демо-компания"}

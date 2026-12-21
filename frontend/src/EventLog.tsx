@@ -15,8 +15,10 @@ type Row = {
 };
 type Page = { items: Row[]; next_cursor: string | null };
 export function EventLog({
+  operator,
   integrations,
 }: {
+  operator: boolean;
   integrations: { id: string; name: string }[];
 }) {
   const [selected, select] = useState("");
@@ -129,7 +131,7 @@ export function EventLog({
           <p>ID · {r.id}</p>
           <p>Попыток · {r.attempts}</p>
           <p>Доступно с {new Date(r.available_at).toLocaleString("ru-RU")}</p>
-          {r.state === "dead" && (
+          {operator && r.state === "dead" && (
             <button
               className="primary"
               disabled={busy}

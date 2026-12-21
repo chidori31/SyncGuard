@@ -49,6 +49,7 @@ test("returns parsed data and preserves POST without retry", async () => {
 });
 
 for (const [status, code] of [
+  [401, "UNAUTHORIZED"],
   [404, "NOT_FOUND"],
   [409, "CONFLICT"],
   [503, "UNAVAILABLE"],
