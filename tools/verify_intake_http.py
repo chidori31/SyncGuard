@@ -1,0 +1,91 @@
+import os
+import socket
+import subprocess
+import sys
+import time
+from contextlib import ExitStack
+from pathlib import Path
+from uuid import uuid4
+
+import httpx
+from sqlalchemy import create_engine, text
+from sqlalchemy.engine import make_url
+
+def main():
+    root = make_url(os.environ["TEST_DATABASE_URL"])
+    backend = Path(__file__).resolve().parents[1] / "backend"
+    schema = "smoke_syncguard_" + uuid4().hex
+    db = create_engine(root, hide_parameters=True)
+    with db.begin() as conn:
+        conn.execute(text(f'CREATE SCHEMA "{schema}"'))
+    env = dict(os.environ, DATABASE_URL=root.update_query_dict(
+        {"options": f"-csearch_path={schema}"}
+    ).render_as_string(hide_password=False))
+    try:
+        with ExitStack() as stack, httpx.Client(timeout=5, trust_env=False) as http:
+            def serve(module):
+                with socket.socket() as sock:
+                    sock.bind(("127.0.0.1", 0))
+                    port = sock.getsockname()[1]
+                proc = subprocess.Popen([sys.executable, "-m", "uvicorn", module, "--port", str(port),
+                                         "--no-access-log"], env=env, cwd=backend,
+                                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+                def stop():
+                    proc.terminate()
+                    proc.wait(timeout=10)
+
+                stack.callback(stop)
+                url = f"http://127.0.0.1:{port}"
+                for _ in range(50):
+                    if proc.poll() is not None:
+                        raise RuntimeError(f"{module} exited")
+                    try:
+                        if http.get(url + "/health").status_code == 200:
+                            return url
+                    except httpx.TransportError:
+                        pass
+                    time.sleep(.15)
+                raise RuntimeError("Readiness timeout")
+
+            def worker(scenario):
+                subprocess.run([sys.executable, "-m", "app.intake_worker", "--reconcile-demo", scenario],
+                               env=env, cwd=backend, check=True)
+
+            env["SIMULATOR_URL"] = serve("app.simulator:app")
+            api = serve("app.main:app")
+            assert http.get(api + "/ready").status_code == 503
+            subprocess.run([sys.executable, "-m", "alembic", "upgrade", "head"],
+                           env=env, cwd=backend, check=True)
+            assert http.get(api + "/ready").status_code == 200
+            setup = http.post(api + "/api/demo/run", json={"scenario": "healthy", "transport": "http"})
+            setup.raise_for_status()
+            path = api + f"/api/v1/integrations/{setup.json()['integration_id']}/events"
+            data = {"event_key": "smoke-v1", "entity_id": "5821",
+                    "occurred_at": "2026-01-01T10:00:00Z", "amount": "184000", "currency": "RUB"}
+            first = http.post(path, json=data)
+            replay = http.post(path, json=data)
+            assert first.status_code == 201 and replay.status_code == 200
+            assert first.json()["event_id"] == replay.json()["event_id"]
+            assert first.headers["X-Request-ID"] != replay.headers["X-Request-ID"]
+            worker("outage")
+            assert [x["state"] for x in http.get(path).json()["items"]] == ["pending"]
+            assert http.get(api + "/api/incidents", params={"status": "OPEN"}).json() == []
+            time.sleep(2.1)
+            worker("baseline")
+            assert [x["state"] for x in http.get(path).json()["items"]] == ["processed"]
+            incident = next(row for row in http.get(api + "/api/incidents").json()
+                            if row["source_external_id"] == "5821")
+            assert incident["status"] == "OPEN"
+            assert http.post(path, json=data | {"event_key": "smoke-recovery"}).status_code == 201
+            worker("healthy")
+            assert http.get(api + f"/api/incidents/{incident['id']}").json()["status"] == "RESOLVED"
+            print("Real HTTP OK: readiness 503 then 200; event 201/replay 200; incident OPEN then RESOLVED")
+    finally:
+        with db.begin() as conn:
+            conn.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))
+        db.dispose()
+
+
+if __name__ == "__main__":
+    main()
