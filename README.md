@@ -237,3 +237,42 @@ python tools/build_release.py --output ../SyncGuard-source.zip
 Сканер по умолчанию проверяет Git index, а с `--ref` — дерево коммита. Он проверяет распознаваемые Groq/GitHub/PEM-паттерны и запрещает environment-файлы (кроме `.env.example`), ссылки и неразрешённые конфликты. Это ограниченный контроль выбранного снимка, не аудит всей Git-истории и не универсальное обнаружение секретов. В архиве запрещены небезопасные и конфликтующие пути; лимит файла 10 MiB, всех файлов 50 MiB.
 
 GitHub Actions после обеих успешных проверок сохраняет ZIP и checksum как artifact на 14 дней. Это артефакт CI; публичный GitHub Release автоматически не создаётся.
+
+## Event intake laboratory
+
+Use an isolated PostgreSQL instance and run the Alembic migrations before starting
+FastAPI. Use the existing demo to seed an integration, then POST to
+`/api/integrations/{id}/events`:
+
+```json
+{"event_key":"demo-1","entity_id":"invoice-1","occurred_at":"2026-01-01T10:00:00+03:00","amount":"17.00","currency":"RUB","version":1}
+```
+
+The first POST returns 201. Repeating the same payload returns 200 with the same
+event ID. Reusing the key with a different value returns 409. This demo treats each
+integration as one organization/source pair. The key is scoped to the integration.
+
+From `backend/`, run `python -m app.intake_worker` to commit one local processing
+receipt. Repeating the command after the queue is empty reports no pending event.
+The receipt demonstrates recovery of a database effect. This worker does not yet
+invoke the reconciliation engine or send external commands. The endpoint follows
+the existing demo API access model and is intended for the local lab.
+
+The PostgreSQL integration test uses `TEST_DATABASE_URL` and creates a temporary
+schema. It exercises concurrent replay, payload conflict, rollback after a handler
+write, and retry after the delay.
+
+### Decision: PostgreSQL delivery queue
+
+Use a transactional delivery row beside the accepted event and claim work with
+`FOR UPDATE SKIP LOCKED`. This keeps persistence and local processing in one
+database without adding broker operations. Kafka partitions and RabbitMQ queues
+become relevant when transport throughput, fan-out or retention requirements justify
+a separate system. The current delivery order is by availability, then event ID.
+Chronological business ordering across retries is outside this decision.
+
+### Decision: scoped idempotency key
+
+Use the integration and event key as a database uniqueness boundary. Canonicalize
+the timestamp to UTC and money to two decimal places. A matching replay points to
+the original record. A conflicting replay is rejected at the API boundary.
