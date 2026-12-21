@@ -301,3 +301,17 @@ def list_events_v1(
         "items": [dict(row) for row in rows[:limit]],
         "next_cursor": rows[limit - 1]["id"] if len(rows) > limit else None,
     }
+
+
+@intake_v1.post("/integrations/{integration_id}/events/{event_id}/replay")
+def replay_event_v1(integration_id: UUID, event_id: UUID, db: DB, principal: Operator):
+    from app.intake import replay_dead
+
+    require_intake_access(db, str(integration_id), principal)
+    event = db.get(m.IntakeEvent, str(event_id))
+    if event is None or event.integration_id != str(integration_id):
+        raise HTTPException(404, "Event not found")
+    if not replay_dead(db, event.id, m.utcnow()):
+        raise HTTPException(409, "Delivery not eligible for replay")
+    db.commit()
+    return {"event_id": str(event_id), "state": "pending"}

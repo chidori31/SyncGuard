@@ -1557,3 +1557,75 @@ footer > span:nth-child(2) {
     padding: 12px 15px;
   }
 }
+
+.journal {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.journal-tools {
+  display: flex;
+  align-items: end;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin: 16px 0;
+}
+.journal-tools label {
+  display: grid;
+  gap: 6px;
+  max-width: 100%;
+  font-size: 14px;
+}
+.journal-tools select {
+  min-width: 0;
+  max-width: 100%;
+  padding: 10px;
+  border: 1px solid #cbd2de;
+  border-radius: 6px;
+  background: white;
+}
+.journal details {
+  border-top: 1px solid #dfe4ea;
+  padding: 14px 0;
+}
+.journal summary {
+  cursor: pointer;
+}
+.journal summary span {
+  margin-left: 16px;
+  color: #41507a;
+}
+.journal [data-state="dead"],
+.journal [role="alert"] {
+  color: #a82d22;
+}
+.journal [data-state="processed"] {
+  color: #116247;
+}
+.journal button:disabled {
+  opacity: 0.55;
+}
+@media (max-width: 600px) {
+  .journal summary span {
+    display: block;
+    margin: 6px 0 0 16px;
+  }
+  .journal-tools label {
+    width: 100%;
+  }
+}
+.journal summary,
+.journal summary span,
+.journal button,
+.journal p {
+  font-size: 14px;
+  line-height: 1.5;
+}
+.journal summary {
+  padding: 8px 0;
+}
+.journal button {
+  min-height: 44px;
+}
+.journal p[role="status"] {
+  color: #505773;
+}

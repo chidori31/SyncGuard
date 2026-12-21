@@ -89,6 +89,12 @@ def replay_dead(db, event_id, now):
     if row is None or row.state != "dead" or db.get(m.IntakeReceipt, event_id):
         return False
     row.state = "pending"
+    # Make the replay visible to the broker relay in the same transaction.
+    wakeup = db.get(m.IntakeWakeup, event_id, with_for_update=True)
+    if wakeup is None:
+        db.add(m.IntakeWakeup(event_id=event_id))
+    else:
+        wakeup.published_at = None
     row.attempts = 0
     row.available_at = now
     return True

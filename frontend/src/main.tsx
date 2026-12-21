@@ -22,6 +22,7 @@ import {
   X,
 } from "lucide-react";
 import "./styles.css";
+import { EventLog } from "./EventLog";
 import { IntegrationLab } from "./IntegrationLab";
 
 type Integration = {
@@ -262,6 +263,7 @@ function App() {
     { path: "/", label: "Обзор", icon: LayoutDashboard },
     { path: "/integrations", label: "Интеграции", icon: Workflow },
     { path: "/incidents", label: "Инциденты", icon: TriangleAlert },
+    { path: "/events", label: "Журнал событий", icon: Clock3 },
     { path: "/rules", label: "Бизнес-правила", icon: FileCheck2 },
   ];
   const page = nav.find((n) =>
@@ -414,6 +416,8 @@ function App() {
             <a
               key={path}
               href={`#${path}`}
+              title={label}
+              aria-current={page?.path === path ? "page" : undefined}
               className={page?.path === path ? "active" : ""}
             >
               <Icon size={19} />
@@ -464,17 +468,21 @@ function App() {
               <p>
                 {detailId
                   ? "Факты, бизнес-правило и история обнаружения."
-                  : "Техническое соединение работает. А бизнес-процесс?"}
+                  : page?.path === "/events"
+                    ? "Откройте событие, чтобы проверить попытки доставки или вернуть его в очередь."
+                    : "Техническое соединение работает. А бизнес-процесс?"}
               </p>
             </div>
-            <button className="primary" disabled={busy} onClick={run}>
-              {busy ? (
-                <RefreshCw className="spin" size={17} />
-              ) : (
-                <Play size={16} />
-              )}{" "}
-              {busy ? "Проверяем…" : "Запустить демо-проверку"}
-            </button>
+            {page?.path !== "/events" && (
+              <button className="primary" disabled={busy} onClick={run}>
+                {busy ? (
+                  <RefreshCw className="spin" size={17} />
+                ) : (
+                  <Play size={16} />
+                )}{" "}
+                {busy ? "Проверяем…" : "Запустить демо-проверку"}
+              </button>
+            )}
           </div>
           {(route === "/" || route === "/integrations") && (
             <IntegrationLab
@@ -642,6 +650,9 @@ function App() {
                 бизнес-правилам. Каждое решение подтверждено данными.
               </div>
             </>
+          )}
+          {data && page?.path === "/events" && (
+            <EventLog integrations={data.integrations} key={version} />
           )}
           {data && !detailId && page?.path === "/integrations" && (
             <div className="integrations-grid">

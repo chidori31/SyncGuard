@@ -132,3 +132,44 @@ def test_versioned_queue_filters_and_paginates_without_exposing_other_integratio
             assert client.get(other_path).status_code == 404
     finally:
         app.dependency_overrides.pop(get_session)
+
+
+def test_replay_requires_operator_scope_and_dead_state(database):
+    from uuid import uuid4
+
+    from app.access import Principal, current_principal
+
+    with database.begin() as db:
+        integration, _ = seed(db)
+        iid, org = integration.id, integration.organization_id
+
+    def sessions():
+        with database() as db:
+            yield db
+
+    app.dependency_overrides[get_session] = sessions
+    try:
+        with TestClient(app) as client:
+            base = f"/api/v1/integrations/{iid}/events"
+            created = client.post(base, json={
+                "event_key": "browser-replay", "entity_id": "5821",
+                "occurred_at": "2026-01-01T10:00:00Z", "amount": "17.00", "currency": "RUB",
+            })
+            event_id = created.json()["event_id"]
+            path = f"{base}/{event_id}/replay"
+            assert client.post(path).status_code == 409
+            with database.begin() as db:
+                db.get(m.IntakeDelivery, event_id).state = "dead"
+                db.get(m.IntakeWakeup, event_id).published_at = m.utcnow()
+            app.dependency_overrides[current_principal] = lambda: Principal(org, "viewer")
+            assert client.post(path).status_code == 403
+            app.dependency_overrides[current_principal] = lambda: Principal(str(uuid4()), "operator")
+            assert client.post(path).status_code == 404
+            app.dependency_overrides[current_principal] = lambda: Principal(org, "operator")
+            assert client.post(path).json() == {"event_id": event_id, "state": "pending"}
+            with database.begin() as db:
+                assert db.get(m.IntakeWakeup, event_id).published_at is None
+            assert client.post(path).status_code == 409
+    finally:
+        app.dependency_overrides.pop(current_principal, None)
+        app.dependency_overrides.pop(get_session, None)
