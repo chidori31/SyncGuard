@@ -96,6 +96,11 @@ def main():
             path = api + f"/api/v1/integrations/{setup.json()['integration_id']}/events"
             data = {"event_key": "smoke-v1", "entity_id": "5821",
                     "occurred_at": "2026-01-01T10:00:00Z", "amount": "184000", "currency": "RUB"}
+            if vus := os.getenv("SYNCGUARD_LOAD_VUS"):
+                from load_intake import measure
+                if root.host != "127.0.0.1" or root.port != 55432:
+                    raise ValueError("Use local test database")
+                return measure(path, db, schema, backend, env, int(vus))
             first = http.post(path, json=data)
             replay = http.post(path, json=data)
             assert first.status_code == 201 and replay.status_code == 200
@@ -116,15 +121,20 @@ def main():
                 assert after_restart.status_code == 200
                 assert after_restart.json()["event_id"] == first.json()["event_id"]
                 print("PostgreSQL restart OK: readiness 503 -> 200 and committed event preserved")
+            outage_started = time.perf_counter()
             worker("outage")
             assert [x["state"] for x in http.get(path).json()["items"]] == ["pending"]
             assert http.get(api + "/api/incidents", params={"status": "OPEN"}).json() == []
+            retry_started = time.perf_counter()
             time.sleep(2.1)
             worker("baseline")
             assert [x["state"] for x in http.get(path).json()["items"]] == ["processed"]
             incident = next(row for row in http.get(api + "/api/incidents").json()
                             if row["source_external_id"] == "5821")
             assert incident["status"] == "OPEN"
+            recovered = time.perf_counter()
+            print(f"CRM outage start to OPEN: {recovered - outage_started:.3f}s, "
+                  f"pending to OPEN including backoff: {recovered - retry_started:.3f}s")
             assert http.post(path, json=data | {"event_key": "smoke-recovery"}).status_code == 201
             worker("healthy")
             assert http.get(api + f"/api/incidents/{incident['id']}").json()["status"] == "RESOLVED"
