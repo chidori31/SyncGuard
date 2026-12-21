@@ -16,12 +16,13 @@ hint again. The consumer acknowledges after the PostgreSQL transaction commits.
 Losing that acknowledgement can redeliver the hint. The PostgreSQL worker still
 applies its normal claim, freshness and receipt rules.
 
-The lab uses a single-node broker and one-shot commands. Schedule the PostgreSQL
-worker independently in a deployment so events deferred until a future time,
+The lab uses a single-node broker and supports a continuous relay and a
+one-shot worker. Schedule the PostgreSQL worker independently in a deployment
+so events deferred until a future time,
 events submitted before the migration and events received during broker outages
 can all progress. Monitor unpublished outbox rows and PostgreSQL queue age.
-Broker replication, outbox retention and continuous relay deployment require
-separate decisions.
+Broker replication, outbox retention and process supervision require separate
+decisions.
 
 ## Run locally
 
@@ -48,6 +49,11 @@ python -m app.broker_worker publish
 python -m app.broker_worker work
 ```
 
+For continuous publishing, run `python -m app.broker_worker relay` in a
+separate process in place of the one-shot publish command. The relay reuses
+its AMQP channel and reconnects after PostgreSQL or RabbitMQ interruptions
+with a delay capped at thirty seconds.
+
 Run the integration tests from the repository root with `TEST_DATABASE_URL`
 and `RABBITMQ_TEST_URL` pointing to the disposable services. Setting
 `RUN_RABBITMQ_RESTART=1` also stops and starts the dedicated Compose broker.
@@ -55,6 +61,12 @@ and `RABBITMQ_TEST_URL` pointing to the disposable services. Setting
 ```powershell
 python -m pytest -q backend/tests/test_intake_broker.py
 ```
+
+To verify the CLI relay through the HTTP demo, set `SYNCGUARD_SMOKE_RELAY=1`
+and run `python tools/verify_intake_http.py` from the repository root.
+`SYNCGUARD_SMOKE_DB_RESTART=1` also stops and starts PostgreSQL in the
+dedicated `syncguard-middle` Compose project. This scenario uses a temporary
+database schema and requires that Compose project to own the local test port.
 
 See the [RabbitMQ acknowledgement and publisher-confirm documentation](https://www.rabbitmq.com/docs/confirms)
 for the two independent acknowledgement paths.

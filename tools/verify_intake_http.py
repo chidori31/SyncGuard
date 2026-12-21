@@ -15,6 +15,12 @@ from sqlalchemy.engine import make_url
 def main():
     root = make_url(os.environ["TEST_DATABASE_URL"])
     backend = Path(__file__).resolve().parents[1] / "backend"
+    restart_database = os.getenv("SYNCGUARD_SMOKE_DB_RESTART") == "1"
+    run_relay = os.getenv("SYNCGUARD_SMOKE_RELAY") == "1"
+    if restart_database and (root.host, root.port, root.database) != ("127.0.0.1", 55432, "syncguard"):
+        raise ValueError("Database restart smoke requires the dedicated local Compose instance")
+    if run_relay and not os.getenv("RABBITMQ_URL"):
+        raise ValueError("Relay smoke requires RABBITMQ_URL")
     schema = "smoke_syncguard_" + uuid4().hex
     db = create_engine(root, hide_parameters=True)
     with db.begin() as conn:
@@ -24,6 +30,12 @@ def main():
     ).render_as_string(hide_password=False))
     try:
         with ExitStack() as stack, httpx.Client(timeout=5, trust_env=False) as http:
+            relay = None
+
+            def terminate(proc):
+                proc.terminate()
+                proc.wait(timeout=10)
+
             def serve(module):
                 with socket.socket() as sock:
                     sock.bind(("127.0.0.1", 0))
@@ -32,11 +44,7 @@ def main():
                                          "--no-access-log"], env=env, cwd=backend,
                                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
-                def stop():
-                    proc.terminate()
-                    proc.wait(timeout=10)
-
-                stack.callback(stop)
+                stack.callback(terminate, proc)
                 url = f"http://127.0.0.1:{port}"
                 for _ in range(50):
                     if proc.poll() is not None:
@@ -50,6 +58,22 @@ def main():
                 raise RuntimeError("Readiness timeout")
 
             def worker(scenario):
+                if relay is not None:
+                    for _ in range(50):
+                        if relay.poll() is not None:
+                            raise RuntimeError("The outbox relay exited")
+                        with db.connect() as conn:
+                            pending = conn.scalar(text(
+                                f'SELECT EXISTS (SELECT 1 FROM "{schema}".intake_wakeups WHERE published_at IS NULL)'
+                            ))
+                        if not pending:
+                            break
+                        time.sleep(.15)
+                    else:
+                        raise RuntimeError("The relay did not publish the wake-ups")
+                    subprocess.run([sys.executable, "-m", "app.broker_worker", "work", "--scenario", scenario],
+                                   env=env, cwd=backend, check=True)
+                    return
                 if env.get("RABBITMQ_URL"):
                     for command in (["publish"], ["work", "--scenario", scenario]):
                         subprocess.run([sys.executable, "-m", "app.broker_worker", *command],
@@ -63,6 +87,9 @@ def main():
             assert http.get(api + "/ready").status_code == 503
             subprocess.run([sys.executable, "-m", "alembic", "upgrade", "head"],
                            env=env, cwd=backend, check=True)
+            if run_relay:
+                relay = subprocess.Popen([sys.executable, "-m", "app.broker_worker", "relay"], env=env, cwd=backend)
+                stack.callback(terminate, relay)
             assert http.get(api + "/ready").status_code == 200
             setup = http.post(api + "/api/demo/run", json={"scenario": "healthy", "transport": "http"})
             setup.raise_for_status()
@@ -74,6 +101,21 @@ def main():
             assert first.status_code == 201 and replay.status_code == 200
             assert first.json()["event_id"] == replay.json()["event_id"]
             assert first.headers["X-Request-ID"] != replay.headers["X-Request-ID"]
+            if restart_database:
+                compose = ["docker", "compose", "-p", "syncguard-middle"]
+                try:
+                    subprocess.run([*compose, "stop", "postgres"], cwd=backend.parent, check=True, timeout=30)
+                    assert http.get(api + "/ready").status_code == 503
+                    assert http.get(path).status_code == 503
+                finally:
+                    subprocess.run([*compose, "up", "-d", "--wait", "postgres"],
+                                   cwd=backend.parent, check=True, timeout=60)
+                db.dispose()
+                assert http.get(api + "/ready").status_code == 200
+                after_restart = http.post(path, json=data)
+                assert after_restart.status_code == 200
+                assert after_restart.json()["event_id"] == first.json()["event_id"]
+                print("PostgreSQL restart OK: readiness 503 -> 200 and committed event preserved")
             worker("outage")
             assert [x["state"] for x in http.get(path).json()["items"]] == ["pending"]
             assert http.get(api + "/api/incidents", params={"status": "OPEN"}).json() == []
