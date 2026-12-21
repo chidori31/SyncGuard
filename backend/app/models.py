@@ -9,6 +9,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     ForeignKeyConstraint,
+    Index,
     Integer,
     Numeric,
     String,
@@ -214,6 +215,10 @@ class IntakeDelivery(Base):
     state = Column(String(16), nullable=False)
     attempts = Column(Integer, nullable=False)
     available_at = Column(DateTime(timezone=True), nullable=False)
+    __table_args__ = (
+        Index("ix_intake_deliveries_pending", available_at, event_id,
+              postgresql_where=(state == "pending")),
+    )
 
 
 class IntakeReceipt(Base):
