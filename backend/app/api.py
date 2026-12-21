@@ -10,13 +10,21 @@ from sqlalchemy.orm import Session
 
 from app import models as m
 from app import services as svc
-from app.db import get_session
+from app.access import DB, Identity, Operator, demo_only
 from app.intake import EventConflict, accept_event
 from app.scenarios import SCENARIOS, Scenario
 
 router = APIRouter(prefix="/api")
 intake_v1 = APIRouter(prefix="/api/v1", tags=["intake"])
-DB = Annotated[Session, Depends(get_session)]
+
+
+def tenant_integration(db: Session, integration_id: str, organization_id: str):
+    row = db.scalar(select(m.Integration).where(
+        m.Integration.id == integration_id, m.Integration.organization_id == organization_id
+    ))
+    if row is None:
+        raise HTTPException(404, "Integration not found")
+    return row
 
 
 def incident_data(row):
@@ -60,31 +68,27 @@ def rule_data(row, integration):
 
 
 @router.get("/integrations")
-def integrations(db: DB):
+def integrations(db: DB, principal: Identity):
     return [
         svc.integration_data(db, row)
-        for row in db.scalars(select(m.Integration).where(m.Integration.organization_id == svc.ORG_ID))
+        for row in db.scalars(select(m.Integration).where(m.Integration.organization_id == principal.organization_id))
     ]
 
 
 @router.get("/integrations/{integration_id}")
-def integration(integration_id: str, db: DB):
-    row = db.scalar(
-        select(m.Integration).where(m.Integration.id == integration_id, m.Integration.organization_id == svc.ORG_ID)
-    )
-    if row is None:
-        raise HTTPException(404, "Integration not found")
-    return svc.integration_data(db, row)
+def integration(integration_id: str, db: DB, principal: Identity):
+    return svc.integration_data(db, tenant_integration(db, integration_id, principal.organization_id))
 
 
 @router.get("/incidents")
 def incidents(
     db: DB,
+    principal: Identity,
     status: Literal["OPEN", "ACKNOWLEDGED", "RESOLVED"] | None = None,
     limit: int = Query(100, ge=1, le=200),
     offset: int = Query(0, ge=0),
 ):
-    query = select(m.Incident).where(m.Incident.organization_id == svc.ORG_ID)
+    query = select(m.Incident).where(m.Incident.organization_id == principal.organization_id)
     if status:
         query = query.where(m.Incident.status == status)
     return [
@@ -94,8 +98,10 @@ def incidents(
 
 
 @router.get("/incidents/{incident_id}")
-def incident(incident_id: str, db: DB):
-    row = db.scalar(select(m.Incident).where(m.Incident.id == incident_id, m.Incident.organization_id == svc.ORG_ID))
+def incident(incident_id: str, db: DB, principal: Identity):
+    row = db.scalar(select(m.Incident).where(
+        m.Incident.id == incident_id, m.Incident.organization_id == principal.organization_id
+    ))
     if row is None:
         raise HTTPException(404, "Incident not found")
     data = incident_data(row)
@@ -104,7 +110,12 @@ def incident(incident_id: str, db: DB):
     data["business_rule"] = rule_data(db.get(m.BusinessRule, row.rule_id), integration)
     evidence = db.scalars(
         select(m.IncidentEvidence)
-        .where(m.IncidentEvidence.incident_id == row.id)
+        .join(m.Observation, m.Observation.id == m.IncidentEvidence.observation_id)
+        .where(
+            m.IncidentEvidence.incident_id == row.id,
+            m.Observation.organization_id == principal.organization_id,
+            m.Observation.integration_id == row.integration_id,
+        )
         .order_by(m.IncidentEvidence.captured_at.desc(), m.IncidentEvidence.id)
         .limit(50)
     ).all()
@@ -117,27 +128,28 @@ class StatusUpdate(BaseModel):
 
 
 @router.patch("/incidents/{incident_id}")
-def acknowledge(incident_id: str, body: StatusUpdate, db: DB):
-    with db.begin():
+def acknowledge(incident_id: str, body: StatusUpdate, db: DB, principal: Operator):
+    if principal.organization_id == svc.ORG_ID:
         svc.lock_demo(db)
-        row = db.scalar(
-            select(m.Incident).where(m.Incident.id == incident_id, m.Incident.organization_id == svc.ORG_ID)
-        )
-        if row is None:
-            raise HTTPException(404, "Incident not found")
-        if row.status == "RESOLVED":
-            raise HTTPException(409, "Resolved incident cannot be acknowledged")
-        if row.status != body.status:
-            row.status = body.status
-            svc.timeline(row, body.status, m.utcnow())
+    row = db.scalar(select(m.Incident).where(
+        m.Incident.id == incident_id, m.Incident.organization_id == principal.organization_id
+    ).with_for_update())
+    if row is None:
+        raise HTTPException(404, "Incident not found")
+    if row.status == "RESOLVED":
+        raise HTTPException(409, "Resolved incident cannot be acknowledged")
+    if row.status != body.status:
+        row.status = body.status
+        svc.timeline(row, body.status, m.utcnow())
+    db.commit()
     return incident_data(row)
 
 
 @router.get("/rules")
-def rules(db: DB):
+def rules(db: DB, principal: Identity):
     return [
         rule_data(row, db.get(m.Integration, row.integration_id))
-        for row in db.scalars(select(m.BusinessRule).where(m.BusinessRule.organization_id == svc.ORG_ID))
+        for row in db.scalars(select(m.BusinessRule).where(m.BusinessRule.organization_id == principal.organization_id))
     ]
 
 
@@ -147,29 +159,33 @@ class DemoRequest(BaseModel):
     model_config = {"extra": "forbid"}
 
 
-@router.get("/demo/scenarios")
+@router.get("/demo/scenarios", dependencies=[Depends(demo_only)])
 def demo_scenarios():
     return SCENARIOS
 
 
-@router.post("/demo/run")
+@router.post("/demo/run", dependencies=[Depends(demo_only)])
 def run_demo(db: DB, body: DemoRequest = Body(default_factory=DemoRequest)):
     return svc.run_demo(db, scenario=body.scenario, transport=body.transport)
 
 
 @router.get("/integrations/{integration_id}/checks")
-def checks(integration_id: str, db: DB, limit: int = Query(10, ge=1, le=50)):
-    integration(integration_id, db)
+def checks(integration_id: str, db: DB, principal: Identity, limit: int = Query(10, ge=1, le=50)):
+    tenant_integration(db, integration_id, principal.organization_id)
     rows = db.scalars(
         select(m.CheckRun)
-        .where(m.CheckRun.organization_id == svc.ORG_ID, m.CheckRun.integration_id == integration_id)
+        .where(m.CheckRun.organization_id == principal.organization_id, m.CheckRun.integration_id == integration_id)
         .order_by(m.CheckRun.completed_at.desc(), m.CheckRun.id)
         .limit(limit)
     ).all()
     result = []
     for row in rows:
         observations = db.scalars(
-            select(m.Observation).where(m.Observation.run_id == row.id).order_by(m.Observation.source_external_id)
+            select(m.Observation).where(
+                m.Observation.run_id == row.id,
+                m.Observation.organization_id == principal.organization_id,
+                m.Observation.integration_id == integration_id,
+            ).order_by(m.Observation.source_external_id)
         ).all()
         result.append(
             {
@@ -202,10 +218,14 @@ def checks(integration_id: str, db: DB, limit: int = Query(10, ge=1, le=50)):
 
 
 @router.get("/dashboard")
-def dashboard(db: DB):
-    integrations = db.scalars(select(m.Integration).where(m.Integration.organization_id == svc.ORG_ID)).all()
+def dashboard(db: DB, principal: Identity):
+    integrations = db.scalars(
+        select(m.Integration).where(m.Integration.organization_id == principal.organization_id)
+    ).all()
     incidents = db.scalars(
-        select(m.Incident).where(m.Incident.organization_id == svc.ORG_ID, m.Incident.status.in_(svc.ACTIVE))
+        select(m.Incident).where(
+            m.Incident.organization_id == principal.organization_id, m.Incident.status.in_(svc.ACTIVE)
+        )
     ).all()
     return {
         "integrations": len(integrations),
@@ -228,10 +248,15 @@ class IntakeRequest(BaseModel):
     version: Literal[1] = 1
 
 
-@router.post("/integrations/{integration_id}/events")
-def ingest_event(integration_id: str, body: IntakeRequest, db: DB, response: Response):
-    if db.get(m.Integration, integration_id) is None:
+def require_intake_access(db, integration_id, principal):
+    if principal.demo and integration_id != svc.INTEGRATION_ID:
         raise HTTPException(404, "Integration not found")
+    tenant_integration(db, integration_id, principal.organization_id)
+
+
+@router.post("/integrations/{integration_id}/events")
+def ingest_event(integration_id: str, body: IntakeRequest, db: DB, response: Response, principal: Operator):
+    require_intake_access(db, integration_id, principal)
     payload = body.model_dump(mode="json", exclude={"event_key"})
     payload["occurred_at"] = body.occurred_at.astimezone(timezone.utc).isoformat()
     payload["amount"] = format(body.amount if body.amount else Decimal(0), ".2f")
@@ -245,24 +270,22 @@ def ingest_event(integration_id: str, body: IntakeRequest, db: DB, response: Res
 
 
 @intake_v1.post("/integrations/{integration_id}/events")
-def ingest_event_v1(integration_id: UUID, body: IntakeRequest, db: DB, response: Response):
-    if str(integration_id) != svc.INTEGRATION_ID:
-        raise HTTPException(404, "Integration not found")
-    return ingest_event(str(integration_id), body, db, response)
+def ingest_event_v1(integration_id: UUID, body: IntakeRequest, db: DB, response: Response, principal: Operator):
+    return ingest_event(str(integration_id), body, db, response, principal)
 
 
 @intake_v1.get("/integrations/{integration_id}/events")
 def list_events_v1(
     integration_id: UUID,
     db: DB,
+    principal: Identity,
     state: Literal["pending", "processed", "dead"] | None = None,
     order: Literal["asc", "desc"] = "asc",
     cursor: UUID | None = None,
     limit: int = Query(25, ge=1, le=100),
 ):
-    """List metadata for the seeded demo integration in stable ID order."""
-    if str(integration_id) != svc.INTEGRATION_ID or db.get(m.Integration, str(integration_id)) is None:
-        raise HTTPException(404, "Integration not found")
+    """List event metadata for an integration visible to the current principal."""
+    require_intake_access(db, str(integration_id), principal)
     event = m.IntakeEvent
     delivery = m.IntakeDelivery
     query = select(event.id, event.event_key, delivery.state, delivery.attempts, delivery.available_at).join(

@@ -445,7 +445,11 @@ def risk_by_currency(incidents):
 
 def integration_data(session, row):
     active = session.scalars(
-        select(m.Incident).where(m.Incident.integration_id == row.id, m.Incident.status.in_(ACTIVE))
+        select(m.Incident).where(
+            m.Incident.organization_id == row.organization_id,
+            m.Incident.integration_id == row.id,
+            m.Incident.status.in_(ACTIVE),
+        )
     ).all()
     return {
         "id": row.id,
