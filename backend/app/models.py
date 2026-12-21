@@ -198,3 +198,25 @@ class CheckRun(Base):
         CheckConstraint("status IN ('UNKNOWN','HEALTHY','DELAYED','BROKEN')"),
         CheckConstraint("transport IN ('memory','http')"),
     )
+
+class IntakeEvent(Base):
+    __tablename__ = "intake_events"
+    id = Column(String(36), primary_key=True, default=uid)
+    integration_id = Column(ForeignKey("integrations.id"), nullable=False)
+    event_key = Column(String(128), nullable=False)
+    payload = Column(JSON, nullable=False)
+    __table_args__ = (UniqueConstraint("integration_id", "event_key"),)
+
+
+class IntakeDelivery(Base):
+    __tablename__ = "intake_deliveries"
+    event_id = Column(ForeignKey("intake_events.id"), primary_key=True)
+    state = Column(String(16), nullable=False)
+    attempts = Column(Integer, nullable=False)
+    available_at = Column(DateTime(timezone=True), nullable=False)
+
+
+class IntakeReceipt(Base):
+    __tablename__ = "intake_receipts"
+    event_id = Column(ForeignKey("intake_events.id"), primary_key=True)
+    applied_at = Column(DateTime(timezone=True), nullable=False)

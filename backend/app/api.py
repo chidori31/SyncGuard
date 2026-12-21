@@ -1,13 +1,16 @@
+from datetime import timezone
+from decimal import Decimal
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Query
-from pydantic import BaseModel
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Response
+from pydantic import AwareDatetime, BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import models as m
 from app import services as svc
 from app.db import get_session
+from app.intake import EventConflict, accept_event
 from app.scenarios import SCENARIOS, Scenario
 
 router = APIRouter(prefix="/api")
@@ -213,3 +216,28 @@ def dashboard(db: DB):
         "currency": "RUB",
         "risk_by_currency": svc.risk_by_currency(incidents),
     }
+
+class IntakeRequest(BaseModel):
+    event_key: Annotated[str, Field(min_length=1, max_length=128)]
+    entity_id: Annotated[str, Field(min_length=1, max_length=128)]
+    occurred_at: AwareDatetime
+    amount: Annotated[Decimal, Field(max_digits=18, decimal_places=2, allow_inf_nan=False)]
+    currency: Annotated[str, Field(pattern=r"^[A-Z]{3}$")]
+    version: Literal[1] = 1
+
+
+@router.post("/integrations/{integration_id}/events")
+def ingest_event(integration_id: str, body: IntakeRequest, db: DB, response: Response):
+    if db.get(m.Integration, integration_id) is None:
+        raise HTTPException(404, "Integration not found")
+    payload = body.model_dump(mode="json", exclude={"event_key"})
+    payload["occurred_at"] = body.occurred_at.astimezone(timezone.utc).isoformat()
+    payload["amount"] = format(body.amount, ".2f")
+    try:
+        event_id, created = accept_event(db, integration_id, body.event_key, payload)
+    except EventConflict:
+        raise HTTPException(409, "Event key already used with a different payload") from None
+    db.commit()
+    response.status_code = 201 if created else 200
+    return {"event_id": event_id, "created": created}
+
