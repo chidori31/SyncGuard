@@ -276,3 +276,15 @@ Chronological business ordering across retries is outside this decision.
 Use the integration and event key as a database uniqueness boundary. Canonicalize
 the timestamp to UTC and money to two decimal places. A matching replay points to
 the original record. A conflicting replay is rejected at the API boundary.
+
+After correcting the handler, an operator can requeue exactly one exhausted
+delivery from the local CLI:
+
+```powershell
+python -m app.intake_worker --replay-dead <event-id>
+python -m app.intake_worker
+```
+
+Replay preserves the original event, resets only the delivery attempt budget,
+and refuses missing, already queued or processed events. This is a local
+operator command and maintains the existing database-only receipt semantics.

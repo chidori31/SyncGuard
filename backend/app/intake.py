@@ -58,3 +58,13 @@ def process_one(db, now, apply=record_receipt):
     else:
         row.state = "processed"
     return row.event_id, row.state
+
+def replay_dead(db, event_id, now):
+    """Reset only the requested failed delivery, preserving the original event."""
+    row = db.get(m.IntakeDelivery, event_id, with_for_update=True)
+    if row is None or row.state != "dead" or db.get(m.IntakeReceipt, event_id):
+        return False
+    row.state = "pending"
+    row.attempts = 0
+    row.available_at = now
+    return True

@@ -50,3 +50,26 @@ def test_concurrent_intake_and_worker_recovery(database):
         assert process_one(db, now + timedelta(seconds=10)) is None
         assert db.scalar(select(func.count()).select_from(m.IntakeReceipt)) == 1
         assert db.get(m.IntakeEvent, event_id).payload["occurred_at"].endswith("07:00:00+00:00")
+
+def test_dead_delivery_replay_is_targeted_and_idempotent(database):
+    from app.intake import accept_event, replay_dead
+
+    with database.begin() as db:
+        integration, _ = seed(db)
+        event_id, _ = accept_event(db, integration.id, "exhausted", {"version": 1})
+    now = m.utcnow()
+
+    def fail(db, event_id, timestamp):
+        raise RetryableProcessingError
+
+    for offset, state in ((0, "pending"), (2, "pending"), (6, "dead")):
+        with database.begin() as db:
+            assert process_one(db, now + timedelta(seconds=offset), apply=fail) == (event_id, state)
+    with database.begin() as db:
+        assert process_one(db, now + timedelta(days=1)) is None
+        assert replay_dead(db, event_id, now)
+        assert not replay_dead(db, event_id, now)
+    with database.begin() as db:
+        assert process_one(db, now) == (event_id, "processed")
+        assert not replay_dead(db, event_id, now)
+        assert db.get(m.IntakeReceipt, event_id) is not None
