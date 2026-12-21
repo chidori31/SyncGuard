@@ -1,7 +1,10 @@
-from fastapi import FastAPI
+from time import perf_counter
+from uuid import uuid4
+
+from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import OperationalError, SQLAlchemyError
 
 from app.api import router
 from app.core import event
@@ -9,6 +12,26 @@ from app.db import engine
 
 app = FastAPI(title="SyncGuard", version="0.3.0")
 app.include_router(router)
+
+
+@app.middleware("http")
+async def correlate_request(request: Request, call_next):
+    request_id = str(uuid4())
+    request.state.request_id = request_id
+    started = perf_counter()
+    try:
+        response = await call_next(request)
+    except OperationalError:
+        response = JSONResponse(status_code=503, content={"detail": "Database temporarily unavailable"})
+    response.headers["X-Request-ID"] = request_id
+    event(
+        "http_request",
+        request_id=request_id,
+        method=request.method,
+        status=response.status_code,
+        elapsed_ms=round((perf_counter() - started) * 1000, 3),
+    )
+    return response
 
 
 @app.get("/health")
@@ -21,7 +44,26 @@ def health():
         return JSONResponse(status_code=503, content={"status": "unavailable", "database": "unavailable"})
 
 
+@app.get("/ready")
+def readiness():
+    try:
+        with engine.connect() as connection:
+            connection.execute(text("""
+                SELECT i.id, d.event_id, r.run_id
+                FROM integrations AS i, intake_deliveries AS d,
+                     (SELECT id AS run_id FROM check_runs) AS r
+                LIMIT 0
+            """))
+        return {"status": "ready"}
+    except SQLAlchemyError:
+        return JSONResponse(status_code=503, content={"status": "not_ready"})
+
+
 @app.exception_handler(Exception)
 async def api_error(request, exc):
-    event("api_error", method=request.method)
-    return JSONResponse(status_code=500, content={"detail": "Internal service error"})
+    request_id = request.state.request_id
+    event("api_error", method=request.method, request_id=request_id)
+    return JSONResponse(
+        status_code=500, content={"detail": "Internal service error"},
+        headers={"X-Request-ID": request_id},
+    )

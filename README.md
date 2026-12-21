@@ -343,3 +343,11 @@ still protect application; a newer manual reconciliation defers the batch
 without spending retry attempts. HTTP failure is shared by the batch and each
 delivery retains its own retry budget and receipt. The collector does not
 cache snapshots across transactions.
+
+### Диагностика API
+
+`GET /health` проверяет доступность БД. `GET /ready` дополнительно проверяет
+доступность схемы интеграций, очереди и журнала сверок. Ответы содержат
+сгенерированный сервером `X-Request-ID`. По нему можно найти запись
+`http_request` со статусом и временем обработки. Тело запроса, строка
+подключения и подробности ошибки БД в этот журнал не попадают.

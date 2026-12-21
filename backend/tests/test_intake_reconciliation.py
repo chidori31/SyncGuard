@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 
 
-@pytest.mark.parametrize("failure", [429, 503, "timeout", "target"])
+@pytest.mark.parametrize("failure", [429, 500, 503, "timeout", "malformed", "target"])
 def test_event_reconciles_only_after_snapshots_are_complete(database, failure):
     with database.begin() as db:
         integration, _ = seed(db)
@@ -45,6 +45,8 @@ def test_event_reconciles_only_after_snapshots_are_complete(database, failure):
                 if not healthy and failure != "target":
                     if failure == "timeout":
                         raise httpx.ReadTimeout("simulated", request=request)
+                    if failure == "malformed":
+                        return httpx.Response(200, content=b"{invalid-json")
                     return httpx.Response(failure, json={"error": "simulated"})
             return service.request(request.method, str(request.url), content=request.content,
                                    headers=request.headers)
@@ -58,7 +60,7 @@ def test_event_reconciles_only_after_snapshots_are_complete(database, failure):
             assert db.scalars(select(m.Incident)).all() == []
             assert db.get(m.IntakeReceipt, event_id) is None
         if failure != "target":
-            assert len(crm_calls) == 3
+            assert len(crm_calls) == (1 if failure == "malformed" else 3)
 
         healthy = True
         with database.begin() as db:
@@ -119,7 +121,8 @@ def test_late_event_uses_current_snapshot_not_its_historical_amount(database):
             assert {row.outcome for row in observations} == {"missing_target", "healthy_match"}
 
 
-def test_worker_death_after_write_rolls_back_claim_and_receipt(database):
+@pytest.mark.parametrize("after_commit", [False, True], ids=["before-commit", "after-commit"])
+def test_worker_death_preserves_delivery_transaction(database, after_commit):
     import os
     import subprocess
     import sys
@@ -136,8 +139,7 @@ import os
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 from app import models
-from app.intake import process_one
-from app.intake_reconciliation import reconcile_intake
+from app.intake_reconciliation import process_reconciliation_batch
 from app.simulator import app
 from fastapi.testclient import TestClient
 import httpx
@@ -146,19 +148,32 @@ engine = create_engine(os.environ["TEST_DATABASE_URL"],
 with Session(engine) as db, db.begin(), TestClient(app) as service:
     def dispatch(request):
         return service.request(request.method, str(request.url), content=request.content, headers=request.headers)
-    job = reconcile_intake("baseline", simulator_url="http://testserver",
-                           http_transport=httpx.MockTransport(dispatch))
-    assert process_one(db, models.utcnow(), apply=job) == (os.environ["INTAKE_TEST_EVENT"], "processed")
+    results = process_reconciliation_batch(db, models.utcnow(), "baseline",
+                                          simulator_url="http://testserver",
+                                          http_transport=httpx.MockTransport(dispatch))
+    assert results == [(os.environ["INTAKE_TEST_EVENT"], "processed", None)]
     db.flush()
     assert db.get(models.IntakeReceipt, os.environ["INTAKE_TEST_EVENT"]) is not None
     assert db.query(models.Incident).count() == 1
-    os._exit(79)
+    if os.environ["INTAKE_TEST_AFTER_COMMIT"] == "0":
+        os._exit(79)
+os._exit(80)
 """
     result = subprocess.run([sys.executable, "-c", script],
                             env={**os.environ, "INTAKE_TEST_SCHEMA": schema,
-                                 "INTAKE_TEST_EVENT": event_id},
+                                 "INTAKE_TEST_EVENT": event_id, "INTAKE_TEST_AFTER_COMMIT": str(int(after_commit))},
                             cwd=Path(__file__).resolve().parents[1], timeout=30, check=False)
-    assert result.returncode == 79
+    assert result.returncode == (80 if after_commit else 79)
+    if after_commit:
+        from app.intake_reconciliation import process_reconciliation_batch
+
+        with database.begin() as db:
+            assert db.get(m.IntakeDelivery, event_id).state == "processed"
+            assert db.get(m.IntakeReceipt, event_id) is not None
+            assert len(db.scalars(select(m.Incident)).all()) == 1
+            assert len(db.scalars(select(m.Observation)).all()) == 1
+            assert process_reconciliation_batch(db, m.utcnow(), "baseline") == []
+        return
     with database.begin() as db:
         delivery = db.get(m.IntakeDelivery, event_id)
         assert (delivery.state, delivery.attempts) == ("pending", 0)
@@ -170,3 +185,63 @@ with Session(engine) as db, db.begin(), TestClient(app) as service:
         assert db.get(m.IntakeReceipt, event_id) is not None
         assert len(db.scalars(select(m.Incident)).all()) == 1
         assert process_one(db, m.utcnow()) is None
+
+def test_100_http_replays_create_one_delivery_and_recovery_resolves_one_incident(database):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from app.intake_reconciliation import process_reconciliation_batch
+
+    with database.begin() as db:
+        integration, _ = seed(db)
+        path = f"/api/integrations/{integration.id}/events"
+
+    def sessions():
+        with database() as db:
+            yield db
+
+    payload = {"event_key": "many-replays", "entity_id": "5821",
+               "occurred_at": "2026-01-01T10:00:00Z", "amount": "184000", "currency": "RUB"}
+    app.dependency_overrides[get_session] = sessions
+    try:
+        with TestClient(app) as client, ThreadPoolExecutor(max_workers=8) as pool:
+            responses = list(pool.map(lambda _: client.post(path, json=payload), range(100)))
+            assert sorted(res.status_code for res in responses) == [200] * 99 + [201]
+            event_id, = {response.json()["event_id"] for response in responses}
+            conflict = client.post(path, json={**payload, "amount": "1.00"})
+            assert conflict.status_code == 409
+    finally:
+        app.dependency_overrides.pop(get_session)
+
+    with database.begin() as db:
+        assert len(db.scalars(select(m.IntakeEvent)).all()) == 1
+        assert len(db.scalars(select(m.IntakeDelivery)).all()) == 1
+
+    with TestClient(simulator) as service:
+        def dispatch(request):
+            return service.request(request.method, str(request.url), content=request.content,
+                                   headers=request.headers)
+
+        transport = httpx.MockTransport(dispatch)
+        with database.begin() as db:
+            assert process_reconciliation_batch(db, m.utcnow(), "outage",
+                                                simulator_url="http://testserver", http_transport=transport
+                                                ) == [(event_id, "pending", "retry")]
+            assert not db.scalars(select(m.Incident)).all()
+        with database.begin() as db:
+            assert process_reconciliation_batch(db, m.utcnow() + timedelta(seconds=2), "baseline",
+                                                simulator_url="http://testserver", http_transport=transport
+                                                ) == [(event_id, "processed", None)]
+            incident, = db.scalars(select(m.Incident)).all()
+            assert incident.status == "OPEN"
+            incident_id = incident.id
+            from app.intake import accept_event
+
+            recovery_id, _ = accept_event(db, incident.integration_id, "recovery-notice",
+                                          {"entity_id": "5821"})
+        with database.begin() as db:
+            assert process_reconciliation_batch(db, m.utcnow() + timedelta(seconds=3), "healthy",
+                                                simulator_url="http://testserver", http_transport=transport
+                                                ) == [(recovery_id, "processed", None)]
+            incident, = db.scalars(select(m.Incident)).all()
+            assert (incident.id, incident.status) == (incident_id, "RESOLVED")
+            assert set(db.scalars(select(m.IntakeReceipt.event_id))) == {event_id, recovery_id}
