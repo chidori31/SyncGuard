@@ -186,11 +186,15 @@ def run_demo(
     scenario="baseline",
     transport="memory",
     simulator_url=None,
+    source_external_id=None,
+    intake_event_id=None,
+    http_transport=None,
 ):
     if scenario not in {item["id"] for item in SCENARIOS} or transport not in {"memory", "http"}:
         raise ValueError("Unsupported scenario or transport")
     explicit_now = now
-    with session.begin(), ExitStack() as stack:
+    transaction = session.begin_nested() if intake_event_id else session.begin()
+    with transaction, ExitStack() as stack:
         lock_demo(session)
         # Capture the production clock after lock acquisition; waiting runs cannot backdate newer state.
         now = explicit_now or m.utcnow()
@@ -215,9 +219,9 @@ def run_demo(
 
                 base = (simulator_url or settings().simulator_url).rstrip("/")
                 params = {"scenario": scenario, "anchor": anchor.isoformat(), "observed_at": now.isoformat()}
-                default_source = Bitrix24Connector(base + "/bitrix/rest/", params=params, allow_http=True)
+                default_source = Bitrix24Connector(base + "/bitrix/rest/", params=params, allow_http=True, transport=http_transport)
                 stack.callback(default_source.close)
-                default_target = OneCConnector(base + "/one-c/odata/", params=params, allow_http=True)
+                default_target = OneCConnector(base + "/one-c/odata/", params=params, allow_http=True, transport=http_transport)
                 stack.callback(default_target.close)
             else:
                 default_source, default_target = fixture(scenario, anchor, now)
@@ -247,6 +251,8 @@ def run_demo(
             require_complete(source_connector)
             validate_snapshot(sources, "bitrix24", rule.source_entity_type)
             health["source"] = True
+            if source_external_id is not None:
+                sources = [entity for entity in sources if entity.external_id == source_external_id]
             if not sources:
                 raise ConnectorError("Empty source snapshot cannot prove health")
             phase = "target"
@@ -333,6 +339,8 @@ def run_demo(
                 "rule_evaluation": result.model_dump(mode="json"),
                 "last_successful_observation": previous.isoformat() if previous else None,
             }
+            if intake_event_id is not None:
+                evidence["intake_event_id"] = intake_event_id
             observation = m.Observation(
                 run_id=run.id,
                 organization_id=ORG_ID,

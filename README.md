@@ -288,3 +288,13 @@ python -m app.intake_worker
 Replay preserves the original event, resets only the delivery attempt budget,
 and refuses missing, already queued or processed events. This is a local
 operator command and maintains the existing database-only receipt semantics.
+
+For the local HTTP simulator and seeded demo integration, use deal ID
+`5821` in the intake request and run
+`python -m app.intake_worker --reconcile-demo baseline`.
+Select the scenario only at the operator CLI. The event triggers a fresh
+read of both simulator snapshots; amounts in the intake event do not override
+connector evidence. Incomplete lookups and pending outcomes consume the
+existing retry budget. A definitive observation carries the intake event ID.
+The observation, incident and receipt commit together. The bounded HTTP
+reads run inside the worker transaction in this lab.
