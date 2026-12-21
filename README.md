@@ -395,3 +395,7 @@ cache snapshots across transactions.
 При AUTH_MODE=bearer откройте панель и введите ключ из API_CREDENTIALS. GET /api/session возвращает роль, признак demo и название организации. Ключ хранится только во время работы вкладки, после перезагрузки вход повторяется. Выход сбрасывает ключ и перезагружает страницу. Для доступа вне локального стенда необходим HTTPS.
 
 Пользователь viewer может переключаться между интеграциями своей организации и просматривать инциденты. Оператор вправе подтвердить инцидент и повторно поставить исчерпанную доставку в очередь. Сервер проверяет эти права независимо от интерфейса. Запрещённое действие возвращает 403, запись другой организации недоступна с ответом 404. В режиме demo ключ не требуется.
+
+### HTTP lab
+
+Run tools/verify_intake_http.py with TEST_DATABASE_URL pointing at the disposable lab PostgreSQL and SYNCGUARD_NETWORK_FAULT set to refused, disconnect or timeout. Each invocation uses a fresh schema and loopback endpoint. It checks pending without an open incident, retry to OPEN and subsequent RESOLVED. Leave the fault unset for the simulator outage.

@@ -3,13 +3,47 @@ import socket
 import subprocess
 import sys
 import time
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
+from socketserver import BaseRequestHandler, ThreadingTCPServer
+from threading import Event, Thread
 from uuid import uuid4
 
 import httpx
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
+
+
+@contextmanager
+def failed_crm(mode):
+    seen, stop = Event(), Event()
+
+    class Handler(BaseRequestHandler):
+        def handle(self):
+            self.request.settimeout(3)
+            if self.request.recv(8192):
+                seen.set()
+                if mode == "timeout":
+                    stop.wait(60)
+
+    with ThreadingTCPServer(("127.0.0.1", 0), Handler, bind_and_activate=False) as server:
+        server.server_bind()
+        url = f"http://127.0.0.1:{server.server_address[1]}"
+        if mode == "refused":
+            yield url
+            return
+        if mode not in {"disconnect", "timeout"}:
+            raise ValueError("Unknown fault")
+        server.server_activate()
+        thread = Thread(target=server.serve_forever, args=(0.05,))
+        thread.start()
+        try:
+            yield url
+            assert seen.is_set(), "CRM request missing"
+        finally:
+            stop.set()
+            server.shutdown()
+            thread.join()
 
 
 def main():
@@ -122,7 +156,16 @@ def main():
                 assert after_restart.json()["event_id"] == first.json()["event_id"]
                 print("PostgreSQL restart OK: readiness 503 -> 200 and committed event preserved")
             outage_started = time.perf_counter()
-            worker("outage")
+            fault = os.getenv("SYNCGUARD_NETWORK_FAULT")
+            if fault:
+                original = env["SIMULATOR_URL"]
+                with failed_crm(fault) as url:
+                    env["SIMULATOR_URL"] = url
+                    worker("baseline")
+                env["SIMULATOR_URL"] = original
+                print(f"{fault} worker duration {time.perf_counter() - outage_started:.3f}s")
+            else:
+                worker("outage")
             assert [x["state"] for x in http.get(path).json()["items"]] == ["pending"]
             assert http.get(api + "/api/incidents", params={"status": "OPEN"}).json() == []
             retry_started = time.perf_counter()
