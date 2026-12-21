@@ -50,6 +50,11 @@ def main():
                 raise RuntimeError("Readiness timeout")
 
             def worker(scenario):
+                if env.get("RABBITMQ_URL"):
+                    for command in (["publish"], ["work", "--scenario", scenario]):
+                        subprocess.run([sys.executable, "-m", "app.broker_worker", *command],
+                                       env=env, cwd=backend, check=True)
+                    return
                 subprocess.run([sys.executable, "-m", "app.intake_worker", "--reconcile-demo", scenario],
                                env=env, cwd=backend, check=True)
 
@@ -81,7 +86,9 @@ def main():
             assert http.post(path, json=data | {"event_key": "smoke-recovery"}).status_code == 201
             worker("healthy")
             assert http.get(api + f"/api/incidents/{incident['id']}").json()["status"] == "RESOLVED"
-            print("Real HTTP OK: readiness 503 then 200; event 201/replay 200; incident OPEN then RESOLVED")
+            queue = "RabbitMQ with PostgreSQL" if env.get("RABBITMQ_URL") else "PostgreSQL"
+            print(f"Real HTTP via {queue}: readiness 503 then 200; event 201/replay 200; "
+                  "incident OPEN then RESOLVED")
     finally:
         with db.begin() as conn:
             conn.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))

@@ -1,0 +1,18 @@
+services:
+  rabbitmq:
+    image: rabbitmq:4.1-alpine
+    hostname: syncguard-rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: lab
+      RABBITMQ_DEFAULT_PASS: ${SYNCGUARD_RABBITMQ_LAB_PASSWORD:?Set a disposable RabbitMQ lab password}
+    ports:
+      - "127.0.0.1:55672:5672"
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD-SHELL", "rabbitmq-diagnostics -q check_running && rabbitmq-diagnostics -q check_port_connectivity"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+volumes:
+  rabbitmq_data:

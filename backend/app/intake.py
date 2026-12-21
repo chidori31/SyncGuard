@@ -31,6 +31,7 @@ def accept_event(db, integration_id, key, payload):
     if event_id is not None:
         db.add(m.IntakeDelivery(event_id=event_id, state="pending", attempts=0,
                                 available_at=m.utcnow()))
+        db.add(m.IntakeWakeup(event_id=event_id))
         return event_id, True
     existing = db.scalar(select(m.IntakeEvent).where(
         m.IntakeEvent.integration_id == integration_id, m.IntakeEvent.event_key == key,

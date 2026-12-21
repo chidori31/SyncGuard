@@ -130,6 +130,9 @@ TEST_DATABASE_URL='postgresql+psycopg://syncguard:syncguard_local_demo@127.0.0.1
 
 Без TEST_DATABASE_URL database tests будут **пропущены**. Полная проверка требует этой переменной. Тесты создают и удаляют только собственные случайные схемы `test_syncguard_*` и `test_migration_*`; demo-таблицы не очищаются. Миграции проверяются upgrade → проверка соответствия моделям → downgrade → повторный upgrade.
 
+Запуск отдельного стенда RabbitMQ и проверки повторной доставки описаны в
+[ADR о сигналах очереди](docs/ADR-001-rabbitmq-intake-wakeups.md).
+
 Сквозная проверка запущенного Compose через настоящие HTTP-соединения:
 
 ```sh

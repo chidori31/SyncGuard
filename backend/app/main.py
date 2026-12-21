@@ -51,7 +51,7 @@ def readiness():
         with engine.connect() as connection:
             connection.execute(text("""
                 SELECT i.id, d.event_id, r.run_id
-                FROM integrations AS i, intake_deliveries AS d,
+                FROM integrations AS i, intake_deliveries AS d, intake_wakeups AS w,
                      (SELECT id AS run_id FROM check_runs) AS r
                 LIMIT 0
             """))

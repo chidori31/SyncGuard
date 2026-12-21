@@ -225,3 +225,11 @@ class IntakeReceipt(Base):
     __tablename__ = "intake_receipts"
     event_id = Column(ForeignKey("intake_events.id"), primary_key=True)
     applied_at = Column(DateTime(timezone=True), nullable=False)
+
+class IntakeWakeup(Base):
+    __tablename__ = "intake_wakeups"
+    event_id = Column(ForeignKey("intake_events.id", ondelete="CASCADE"), primary_key=True)
+    published_at = Column(DateTime(timezone=True), nullable=True)
+    __table_args__ = (
+        Index("ix_intake_wakeups_unsent", event_id, postgresql_where=published_at.is_(None)),
+    )
