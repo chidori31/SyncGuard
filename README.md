@@ -298,3 +298,9 @@ connector evidence. Incomplete lookups and pending outcomes consume the
 existing retry budget. A definitive observation carries the intake event ID.
 The observation, incident and receipt commit together. The bounded HTTP
 reads run inside the worker transaction in this lab.
+
+A pending outcome with a known synchronization deadline is rescheduled to that
+deadline without consuming the failure retry budget. Late notifications use
+current authoritative connector snapshots. After an abrupt worker exit before
+commit, PostgreSQL rolls back the claim, observation, incident and receipt; the
+next worker can safely claim the original event.

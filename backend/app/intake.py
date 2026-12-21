@@ -14,6 +14,11 @@ class RetryableProcessingError(Exception):
     pass
 
 
+class DeferredProcessing(Exception):
+    def __init__(self, available_at):
+        self.available_at = available_at
+
+
 def accept_event(db, integration_id, key, payload):
     """Call inside the request's transaction."""
     event_id = db.scalar(
@@ -52,6 +57,9 @@ def process_one(db, now, apply=record_receipt):
     try:
         with db.begin_nested():
             apply(db, row.event_id, now)
+    except DeferredProcessing as deferred:
+        row.attempts -= 1
+        row.available_at = max(deferred.available_at, now + timedelta(seconds=2))
     except RetryableProcessingError:
         row.state = "dead" if row.attempts >= 3 else "pending"
         row.available_at = now + timedelta(seconds=2 ** row.attempts)
