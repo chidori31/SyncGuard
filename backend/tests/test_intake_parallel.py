@@ -92,3 +92,32 @@ def test_reconciliation_advisory_lock_serializes_queue_workers(database):
             release.set()
         result = {one.result(timeout=5)[0], two.result(timeout=5)[0]}
     assert result == expected
+
+def test_simulator_http_reads_hold_demo_lock_and_delivery_row(database):
+    import httpx
+    from app.intake_reconciliation import reconcile_intake
+    from app.simulator import app
+    from fastapi.testclient import TestClient
+
+    with database.begin() as db:
+        integration, _ = seed(db)
+        event_id, _ = accept_event(db, integration.id, "network-lock", {"entity_id": "5821"})
+    observed = []
+
+    with TestClient(app) as service:
+        def dispatch(request):
+            with database.begin() as observer:
+                advisory_free = observer.scalar(
+                    text("select pg_try_advisory_xact_lock(:key)"), {"key": LOCK_ID}
+                )
+                another_claim = process_one(observer, m.utcnow())
+            observed.append((advisory_free, another_claim))
+            return service.request(request.method, str(request.url), content=request.content,
+                                   headers=request.headers)
+
+        job = reconcile_intake("baseline", simulator_url="http://testserver",
+                               http_transport=httpx.MockTransport(dispatch))
+        with database.begin() as db:
+            assert process_one(db, m.utcnow(), apply=job) == (event_id, "processed")
+    assert len(observed) >= 2
+    assert all(item == (False, None) for item in observed)
