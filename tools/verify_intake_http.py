@@ -11,6 +11,7 @@ import httpx
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
 
+
 def main():
     root = make_url(os.environ["TEST_DATABASE_URL"])
     backend = Path(__file__).resolve().parents[1] / "backend"
