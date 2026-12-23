@@ -429,3 +429,11 @@ The simulator receives HTTP requests while events keep arriving. Inspect automat
 Upgrade to Alembic 89ee713a0042 before deploying the API and workers. GET /api/v1/integrations/{integration_id}/events/health uses the event list permissions. It counts all pending deliveries including cooldowns. oldest_known_seconds measures time since first acceptance, independent of replay or rescheduling. It is null without known timestamps. unknown_age counts older pending rows with no reliable timestamp.
 
 To sample every five seconds, set TEST_DATABASE_URL and run the streaming benchmark above with --events 360 --outage-seconds 65 --timeout 210. Each standalone lab uses separate advisory keys because schemas share a PostgreSQL lock namespace.
+
+### Connection budget and overload
+
+DB_POOL_SIZE (5) and DB_MAX_OVERFLOW (10) bound each engine to 15 connections by default. Multiply the sum by the number of processes with a pool, then reserve server capacity for migrations, administration and unrelated services. DB_POOL_TIMEOUT (3 seconds) bounds checkout waiting only. Connect and SQL execution timeouts are separate. Pool exhaustion on API calls returns HTTP 503 with Retry-After: 1. Reuse the same event key on a retry. The readiness check requires the intake circuit and original acceptance timestamp columns.
+
+With TEST_DATABASE_URL set to a disposable PostgreSQL instance, run `python tools/benchmark_pool.py`. Twelve callers share a warmed pool with no overflow, a 250 ms checkout limit and a simulated 100 ms transaction. The tool repeats each size three times and verifies another query after the burst. This measures client-side contention. Production sizing requires actual transaction durations and concurrency.
+
+Queue age is read directly from PostgreSQL so a recently drained backlog is immediately visible. Caching that value in Redis would add a second freshness policy. Measure aggregate query latency at the intended polling rate before introducing a cache or partitioning the event table.

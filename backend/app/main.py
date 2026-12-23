@@ -5,6 +5,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.exc import OperationalError, SQLAlchemyError
+from sqlalchemy.exc import TimeoutError as PoolTimeout
 
 from app.api import intake_v1, router
 from app.core import event
@@ -22,6 +23,11 @@ async def correlate_request(request: Request, call_next):
     started = perf_counter()
     try:
         response = await call_next(request)
+    except PoolTimeout:
+        response = JSONResponse(
+            status_code=503, content={"detail": "Database capacity temporarily exhausted"},
+            headers={"Retry-After": "1"},
+        )
     except OperationalError:
         response = JSONResponse(status_code=503, content={"detail": "Database temporarily unavailable"})
     response.headers["X-Request-ID"] = request_id
@@ -50,8 +56,8 @@ def readiness():
     try:
         with engine.connect() as connection:
             connection.execute(text("""
-                SELECT i.id, d.event_id, r.run_id
-                FROM integrations AS i, intake_deliveries AS d, intake_wakeups AS w,
+                SELECT i.id, i.intake_retry_after, i.intake_failures, d.event_id, r.run_id, e.accepted_at
+                FROM integrations AS i, intake_deliveries AS d, intake_wakeups AS w, intake_events AS e,
                      (SELECT id AS run_id FROM check_runs) AS r
                 LIMIT 0
             """))

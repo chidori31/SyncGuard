@@ -37,6 +37,46 @@ def test_readiness_distinguishes_empty_schema_from_unreachable_server(database, 
         assert client.get("/ready").status_code == 503
 
 
+def test_readiness_requires_intake_age_migration(database, monkeypatch):
+    from app import main
+    from sqlalchemy import text
+
+    db_engine = database.kw["bind"]
+    monkeypatch.setattr(main, "engine", db_engine)
+    with db_engine.begin() as conn:
+        conn.execute(text("ALTER TABLE intake_events DROP COLUMN accepted_at"))
+    with TestClient(app) as client:
+        assert client.get("/health").status_code == 200
+        assert client.get("/ready").status_code == 503
+
+
+def test_pool_saturation_and_recovery(database, monkeypatch):
+    from app import db
+    from app.core import Settings
+    from sqlalchemy import text
+    from sqlalchemy.orm import sessionmaker
+
+    source = database.kw["bind"]
+    with source.connect() as conn:
+        schema = conn.scalar(text("select current_schema()"))
+    config = Settings(database_url=source.url.render_as_string(hide_password=False),
+                      db_pool_size=1, db_max_overflow=0, db_pool_timeout=0.1)
+    pool = db.build_engine(config, connect_args={"options": f"-csearch_path={schema}"})
+    monkeypatch.setattr(db, "SessionLocal", sessionmaker(pool))
+    try:
+        with TestClient(app) as client:
+            with pool.connect():
+                response = client.get("/api/integrations")
+                assert response.status_code == 503
+                assert response.headers["Retry-After"] == "1"
+                assert response.headers["X-Request-ID"]
+                assert "QueuePool" not in response.text
+            assert client.get("/api/integrations").status_code == 200
+            assert pool.pool.checkedout() == 0
+    finally:
+        pool.dispose()
+
+
 def test_database_failure_is_correlated_and_sanitized(monkeypatch):
     import json
     from uuid import UUID
