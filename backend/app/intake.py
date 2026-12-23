@@ -1,7 +1,7 @@
 from datetime import timedelta
 from zlib import crc32
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 
 from app import models as m
@@ -21,11 +21,25 @@ class DeferredProcessing(Exception):
         self.reason = reason
 
 
+def queue_health(db, integration_id, now):
+    event, delivery = m.IntakeEvent, m.IntakeDelivery
+    pending, known, oldest = db.execute(
+        select(func.count(), func.count(event.accepted_at), func.min(event.accepted_at))
+        .select_from(event).join(delivery, delivery.event_id == event.id)
+        .where(event.integration_id == integration_id, delivery.state == "pending")
+    ).one()
+    return {
+        "pending": pending,
+        "unknown_age": pending - known,
+        "oldest_known_seconds": max(0, (now - oldest).total_seconds()) if oldest else None,
+    }
+
+
 def accept_event(db, integration_id, key, payload):
     """Call inside the request's transaction."""
     event_id = db.scalar(
         insert(m.IntakeEvent)
-        .values(integration_id=integration_id, event_key=key, payload=payload)
+        .values(integration_id=integration_id, event_key=key, payload=payload, accepted_at=m.utcnow())
         .on_conflict_do_nothing(index_elements=["integration_id", "event_key"])
         .returning(m.IntakeEvent.id)
     )

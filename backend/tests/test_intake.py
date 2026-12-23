@@ -157,8 +157,32 @@ def test_versioned_queue_filters_and_paginates_without_exposing_other_integratio
             assert client.get(path, params={"limit": 101}).status_code == 422
             other_path = f"/api/v1/integrations/{foreign_id}/events"
             assert client.get(other_path).status_code == 404
+            assert client.get(other_path + "/health").status_code == 404
+            health = client.get(path + "/health").json()
+            assert health["pending"] == 2 and health["unknown_age"] == 0
+            assert health["oldest_known_seconds"] >= 0
     finally:
         app.dependency_overrides.pop(get_session)
+
+
+def test_queue_age_survives_deferral_and_unknown_legacy_dates(database):
+    from datetime import timedelta
+
+    from app.intake import accept_event, queue_health
+    from app.services import seed
+
+    with database.begin() as db:
+        integration, _ = seed(db)
+        now = m.utcnow()
+        for key, stamp in (("legacy", None), ("fresh", now - timedelta(seconds=90))):
+            identity, _ = accept_event(db, integration.id, key, {})
+            db.flush()
+            db.get(m.IntakeEvent, identity).accepted_at = stamp
+            db.get(m.IntakeDelivery, identity).available_at = now + timedelta(hours=1)
+        db.flush()
+        assert queue_health(db, integration.id, now) == {
+            "pending": 2, "unknown_age": 1, "oldest_known_seconds": 90,
+        }
 
 
 def test_replay_requires_operator_scope_and_dead_state(database):

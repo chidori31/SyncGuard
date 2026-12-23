@@ -8,7 +8,7 @@ from time import perf_counter, sleep
 
 def measure(args, sessions, integration_id, simulator, stats):
     from app import models as m
-    from app.intake import accept_event, replay_dead
+    from app.intake import accept_event, queue_health, replay_dead
     from app.intake_reconciliation import process_reconciliation_batch
 
     stop = Event()
@@ -17,7 +17,13 @@ def measure(args, sessions, integration_id, simulator, stats):
     done, dead, accepted = set(), set(), set()
     started = perf_counter()
     probes = []
-    restored = started + 18
+    restored = started + args.outage_seconds
+    samples = []
+
+    def sample():
+        with sessions.begin() as db:
+            samples.append(dict(elapsed_s=round(perf_counter() - started, 3),
+                                **queue_health(db, integration_id, m.utcnow())))
 
     def worker():
         while not stop.is_set():
@@ -52,6 +58,8 @@ def measure(args, sessions, integration_id, simulator, stats):
                     identity, created = accept_event(db, integration_id, f"stream-{i}", {"entity_id": "5821"})
                     assert created
                     accepted.add(identity)
+                if i % 25 == 0:
+                    sample()
             last = perf_counter()
             while True:
                 for future in futures:
@@ -60,6 +68,8 @@ def measure(args, sessions, integration_id, simulator, stats):
                 with lock:
                     if done | dead == accepted:
                         break
+                if perf_counter() - started - samples[-1]["elapsed_s"] >= 5:
+                    sample()
                 sleep(0.05)
             drained = perf_counter()
         finally:
@@ -77,11 +87,13 @@ def measure(args, sessions, integration_id, simulator, stats):
     with sessions.begin() as db:
         assert db.query(m.IntakeReceipt).count() == args.events + 1
         assert not db.query(m.IntakeDelivery).filter(m.IntakeDelivery.state != "processed").count()
+    sample()
     return dict(
+        queue_samples=samples,
         events=args.events,
         workers=args.workers,
         delay_ms=args.delay_ms,
-        outage_s=18,
+        outage_s=args.outage_seconds,
         arrival_rate=5,
         producer_s=last - started,
         drain_after_last_s=drained - last,

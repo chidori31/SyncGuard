@@ -63,6 +63,20 @@ def delayed_simulator(app, delay, stats):
 
 def run(args):
     sys.path.insert(0, str(args.backend.resolve()))
+    from unittest.mock import patch
+
+    from app import intake_reconciliation, services
+
+    # PostgreSQL advisory keys are database-wide even with an isolated search_path.
+    # All threads in this standalone benchmark must share the same two keys.
+    key = -(uuid4().int % (2**62) + 1)
+    with patch.object(services, "LOCK_ID", key), patch.object(
+        intake_reconciliation, "DEMO_CAPTURE_LOCK_ID", key - 1, create=True
+    ):
+        return run_isolated(args)
+
+
+def run_isolated(args):
     from app import intake_reconciliation, models
     from app.db import Base
     from app.intake import DeferredProcessing, accept_event, process_one
@@ -233,9 +247,12 @@ if __name__ == "__main__":
     parser.add_argument("--events", type=int, default=24)
     parser.add_argument("--delay-ms", type=float, default=100)
     parser.add_argument("--timeout", type=float, default=120)
-    parser.add_argument("--stream", action="store_true", help="Deliver 5 events/s during an 18s outage")
+    parser.add_argument("--stream", action="store_true", help="Deliver 5 events/s during an outage")
+    parser.add_argument("--outage-seconds", type=int, default=18)
     parser.add_argument("--recover", action="store_true", help="Fail one CRM snapshot per batch before drain")
     args = parser.parse_args()
+    if args.stream and not 0 <= args.outage_seconds < args.timeout:
+        parser.error("Outage must be nonnegative and shorter than timeout")
     if args.stream and (args.recover or args.events < 100 or args.timeout < args.events / 5 + 15):
         parser.error("--stream requires >=100 events, sufficient timeout and no --recover")
     if args.workers < 1 or args.events < 1 or args.delay_ms < 0:

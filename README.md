@@ -423,3 +423,9 @@ The --recover benchmark counts circuit_deferred during the failure phase and rec
 Run the parallel benchmark against a disposable test PostgreSQL database with
 `python tools/benchmark_parallel_reconciliation.py --backend backend --workers 4 --events 120 --delay-ms 100 --stream`.
 The simulator receives HTTP requests while events keep arriving. Inspect automatic completion separately from manual replay. Shared snapshot failures no longer consume individual attempts, including for the delivery initiating a probe. A permanent outage can therefore leave pending deliveries indefinitely. Monitor oldest pending age and connector failures in addition to the dead letter count.
+
+### Pending queue age
+
+Upgrade to Alembic 89ee713a0042 before deploying the API and workers. GET /api/v1/integrations/{integration_id}/events/health uses the event list permissions. It counts all pending deliveries including cooldowns. oldest_known_seconds measures time since first acceptance, independent of replay or rescheduling. It is null without known timestamps. unknown_age counts older pending rows with no reliable timestamp.
+
+To sample every five seconds, set TEST_DATABASE_URL and run the streaming benchmark above with --events 360 --outage-seconds 65 --timeout 210. Each standalone lab uses separate advisory keys because schemas share a PostgreSQL lock namespace.

@@ -204,6 +204,7 @@ class CheckRun(Base):
 
 class IntakeEvent(Base):
     __tablename__ = "intake_events"
+    accepted_at = Column(DateTime(timezone=True), nullable=True)
     id = Column(String(36), primary_key=True, default=uid)
     integration_id = Column(ForeignKey("integrations.id"), nullable=False)
     event_key = Column(String(128), nullable=False)

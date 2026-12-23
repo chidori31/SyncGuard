@@ -281,6 +281,14 @@ def ingest_event_v1(integration_id: UUID, body: IntakeRequest, db: DB, response:
     return ingest_event(str(integration_id), body, db, response, principal)
 
 
+@intake_v1.get("/integrations/{integration_id}/events/health")
+def intake_health_v1(integration_id: UUID, db: DB, principal: Identity):
+    from app.intake import queue_health
+
+    require_intake_access(db, str(integration_id), principal)
+    return queue_health(db, str(integration_id), m.utcnow())
+
+
 @intake_v1.get("/integrations/{integration_id}/events")
 def list_events_v1(
     integration_id: UUID,
