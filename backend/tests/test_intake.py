@@ -37,6 +37,64 @@ def test_retry_spread_after_shared_outage(database):
             assert process_claimed(db, row, now, outage)[1] == "dead"
 
 
+def test_http_backpressure_is_atomic_and_duplicates_are_free(database, monkeypatch):
+    from app.core import settings
+
+    monkeypatch.setattr(settings(), "intake_max_pending", 2)
+    with database.begin() as db:
+        integration, _ = seed(db)
+        path = f"/api/v1/integrations/{integration.id}/events"
+
+    def sessions():
+        with database() as db:
+            yield db
+
+    app.dependency_overrides[get_session] = sessions
+    bodies = [{"event_key": str(i), "entity_id": "invoice",
+               "occurred_at": "2026-01-01T10:00:00Z", "amount": "17", "currency": "RUB"}
+              for i in range(10)]
+    try:
+        with TestClient(app) as client, ThreadPoolExecutor(max_workers=5) as pool:
+            responses = list(pool.map(lambda body: client.post(path, json=body), bodies))
+            assert sorted(r.status_code for r in responses) == [201] * 2 + [429] * 8
+            saved = next(body for body, r in zip(bodies, responses, strict=True) if r.status_code == 201)
+            denied = next(body for body, r in zip(bodies, responses, strict=True) if r.status_code == 429)
+            legacy = path.replace("/v1", "")
+            assert client.post(legacy, json=saved).status_code == 200
+            assert client.post(path, json=saved | {"amount": "90"}).status_code == 409
+            rejected = client.post(legacy, json=denied)
+            assert rejected.status_code == 429 and rejected.headers["Retry-After"] == "1"
+            with database.begin() as db:
+                for model in (m.IntakeEvent, m.IntakeDelivery, m.IntakeWakeup):
+                    assert db.query(model).count() == 2
+                process_one(db, m.utcnow())
+            assert client.post(path, json=denied).status_code == 201
+    finally:
+        app.dependency_overrides.pop(get_session)
+
+
+def test_rolling_window_is_per_integration_and_expires(database):
+    import pytest
+    from app.core import Settings
+    from app.intake import IntakeLimit, admit_event
+
+    config = Settings(intake_per_second=1)
+    with database.begin() as db:
+        integration, _ = seed(db)
+        second = m.Integration(organization_id=integration.organization_id, name="Second",
+                               source_connector_id=integration.source_connector_id,
+                               target_connector_id=integration.target_connector_id)
+        db.add(second)
+        db.flush()
+        identity, _ = admit_event(db, integration.id, "first", {}, config)
+        assert admit_event(db, second.id, "first", {}, config)[1]
+        with pytest.raises(IntakeLimit, match="rate"):
+            admit_event(db, integration.id, "next", {}, config)
+        db.get(m.IntakeEvent, identity).accepted_at -= timedelta(seconds=2)
+        db.flush()
+        assert admit_event(db, integration.id, "next", {}, config)[1]
+
+
 def test_concurrent_intake_and_worker_recovery(database):
     with database.begin() as db:
         integration, _ = seed(db)

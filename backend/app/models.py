@@ -209,7 +209,10 @@ class IntakeEvent(Base):
     integration_id = Column(ForeignKey("integrations.id"), nullable=False)
     event_key = Column(String(128), nullable=False)
     payload = Column(JSON, nullable=False)
-    __table_args__ = (UniqueConstraint("integration_id", "event_key"),)
+    __table_args__ = (
+        UniqueConstraint("integration_id", "event_key"),
+        Index("ix_intake_acceptance", integration_id, accepted_at),
+    )
 
 
 class IntakeDelivery(Base):

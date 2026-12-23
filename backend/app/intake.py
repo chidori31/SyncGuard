@@ -35,11 +35,41 @@ def queue_health(db, integration_id, now):
     }
 
 
-def accept_event(db, integration_id, key, payload):
+class IntakeLimit(Exception):
+    """Caller must roll back this admission transaction."""
+
+
+def admit_event(db, integration_id, key, payload, config):
+    rate, capacity = config.intake_per_second, config.intake_max_pending
+    if not (rate or capacity):
+        return accept_event(db, integration_id, key, payload)
+    # Two-key PostgreSQL locks have a separate namespace from reconciliation.
+    # READ COMMITTED gives each count a new snapshot after obtaining the lock.
+    db.execute(select(func.pg_advisory_xact_lock(71005823, func.hashtext(integration_id))))
+    event, delivery = m.IntakeEvent, m.IntakeDelivery
+    scope = event.integration_id == integration_id
+    existing = db.scalar(select(event).where(scope, event.event_key == key))
+    if existing is not None:
+        if existing.payload != payload:
+            raise EventConflict
+        return existing.id, False
+    if capacity:
+        pending = select(event.id).join(delivery).where(scope, delivery.state == "pending")
+        if db.scalar(pending.offset(capacity - 1).limit(1)) is not None:
+            raise IntakeLimit("Pending queue full")
+    now = db.scalar(select(func.clock_timestamp()))
+    if rate:
+        recent = select(event.id).where(scope, event.accepted_at > now - timedelta(seconds=1))
+        if db.scalar(recent.offset(rate - 1).limit(1)) is not None:
+            raise IntakeLimit("Event rate exceeded")
+    return accept_event(db, integration_id, key, payload, accepted_at=now)
+
+
+def accept_event(db, integration_id, key, payload, *, accepted_at=None):
     """Call inside the request's transaction."""
     event_id = db.scalar(
         insert(m.IntakeEvent)
-        .values(integration_id=integration_id, event_key=key, payload=payload, accepted_at=m.utcnow())
+        .values(integration_id=integration_id, event_key=key, payload=payload, accepted_at=accepted_at or m.utcnow())
         .on_conflict_do_nothing(index_elements=["integration_id", "event_key"])
         .returning(m.IntakeEvent.id)
     )

@@ -19,6 +19,8 @@ services:
     build: ./backend
     environment:
       DB_POOL_SIZE: ${DB_POOL_SIZE:-5}
+      INTAKE_PER_SECOND: ${INTAKE_PER_SECOND:-0}
+      INTAKE_MAX_PENDING: ${INTAKE_MAX_PENDING:-0}
       DB_MAX_OVERFLOW: ${DB_MAX_OVERFLOW:-10}
       DB_POOL_TIMEOUT: ${DB_POOL_TIMEOUT:-3}
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-syncguard}:${POSTGRES_PASSWORD:-syncguard_local_demo}@postgres:5432/${POSTGRES_DB:-syncguard}

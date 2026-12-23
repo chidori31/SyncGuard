@@ -11,7 +11,8 @@ from sqlalchemy.orm import Session
 from app import models as m
 from app import services as svc
 from app.access import DB, Identity, Operator, demo_only
-from app.intake import EventConflict, accept_event
+from app.core import settings
+from app.intake import EventConflict, IntakeLimit, admit_event
 from app.scenarios import SCENARIOS, Scenario
 
 router = APIRouter(prefix="/api")
@@ -268,7 +269,9 @@ def ingest_event(integration_id: str, body: IntakeRequest, db: DB, response: Res
     payload["occurred_at"] = body.occurred_at.astimezone(timezone.utc).isoformat()
     payload["amount"] = format(body.amount if body.amount else Decimal(0), ".2f")
     try:
-        event_id, created = accept_event(db, integration_id, body.event_key, payload)
+        event_id, created = admit_event(db, integration_id, body.event_key, payload, settings())
+    except IntakeLimit as exc:
+        raise HTTPException(429, str(exc), headers={"Retry-After": "1"}) from None
     except EventConflict:
         raise HTTPException(409, "Event key already used with a different payload") from None
     db.commit()
