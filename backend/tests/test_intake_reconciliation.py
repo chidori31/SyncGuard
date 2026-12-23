@@ -14,6 +14,45 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 
 
+def test_shared_outage_gates_new_deliveries_across_sessions(database, monkeypatch):
+    from app import intake_reconciliation as worker
+    from app.intake import accept_event, record_receipt
+
+    calls = []
+
+    def capture(*args):
+        calls.append(True)
+        return record_receipt if len(calls) >= 3 else None
+
+    monkeypatch.setattr(worker, "prepare_snapshot", capture)
+    with database.begin() as db:
+        integration, _ = seed(db)
+        for i in range(17):
+            accept_event(db, integration.id, f"outage-{i}", {"entity_id": "5821"})
+    now = m.utcnow() + timedelta(seconds=1)
+    with database.begin() as db:
+        failed = worker.process_reconciliation_batch(db, now, "baseline")
+        assert len(failed) == 16 and all(r[2] == "retry" for r in failed)
+    with database.begin() as db:
+        deferred = worker.process_reconciliation_batch(db, now, "baseline")
+        assert len(deferred) == 1 and deferred[0][2] == "circuit_open"
+        assert db.get(m.IntakeDelivery, deferred[0][0]).attempts == 0
+        assert len(calls) == 1
+    with database.begin() as db:
+        assert worker.process_reconciliation_batch(db, now + timedelta(seconds=1), "baseline")[0][2] == "retry"
+    with database.begin() as db:
+        blocked = worker.process_reconciliation_batch(db, now + timedelta(seconds=2), "baseline")
+        assert len(blocked) == 16 and len(calls) == 2
+        assert db.get(m.Integration, worker.INTEGRATION_ID).intake_failures == 2
+    for _ in range(2):
+        with database.begin() as db:
+            worker.process_reconciliation_batch(db, now + timedelta(seconds=4), "baseline")
+    with database.begin() as db:
+        integration = db.get(m.Integration, worker.INTEGRATION_ID)
+        assert integration.intake_retry_after is None and integration.intake_failures == 0
+        assert db.query(m.IntakeReceipt).count() == 17
+
+
 @pytest.mark.parametrize("failure", [429, 500, 503, "timeout", "malformed", "target"])
 def test_event_reconciles_only_after_snapshots_are_complete(database, failure):
     with database.begin() as db:

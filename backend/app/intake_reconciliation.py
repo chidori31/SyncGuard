@@ -1,7 +1,7 @@
 from contextlib import ExitStack
-from datetime import datetime
+from datetime import datetime, timedelta
 
-from sqlalchemy import select, text
+from sqlalchemy import select, text, update
 
 from app import models as m
 from app.connectors.base import ConnectorError, MemoryConnector
@@ -36,6 +36,8 @@ def reconcile_intake(scenario, *, simulator_url=None, http_transport=None):
         if event.integration_id != INTEGRATION_ID:
             raise RetryableProcessingError("Unsupported simulator integration")
         apply_snapshot = prepare_snapshot(db, now, scenario, simulator_url, http_transport)
+        if apply_snapshot is None:
+            raise RetryableProcessingError("Incomplete simulator snapshot")
         apply_snapshot(db, event_id, now)
     return apply
 
@@ -47,8 +49,34 @@ def process_reconciliation_batch(db, now, scenario, *, simulator_url=None, http_
     rows = claim_ready(db, now, integration_id=INTEGRATION_ID, limit=16)
     if not rows:
         return []
+    # The transaction advisory lock admits exactly one probe after the cooldown.
+    retry_after, failures = db.execute(select(
+        m.Integration.intake_retry_after, m.Integration.intake_failures,
+    ).where(m.Integration.id == INTEGRATION_ID)).one()
+    if retry_after and now < retry_after:
+        for row in rows:
+            row.available_at = retry_after
+        return [(row.event_id, "pending", "circuit_open") for row in rows]
+
     apply_snapshot = prepare_snapshot(db, now, scenario, simulator_url, http_transport)
+    if apply_snapshot is None:
+        # Count failed captures, not the number of deliveries sharing one capture.
+        delay = min(60, 2 ** min(failures, 6))
+        db.execute(update(m.Integration).where(m.Integration.id == INTEGRATION_ID).values(
+            intake_failures=min(7, failures + 1),
+            intake_retry_after=max(now, m.utcnow()) + timedelta(seconds=delay),
+        ))
+
+        apply_snapshot = unavailable
+    elif failures:
+        db.execute(update(m.Integration).where(m.Integration.id == INTEGRATION_ID).values(
+            intake_failures=0, intake_retry_after=None,
+        ))
     return [process_claimed(db, row, now, apply_snapshot) for row in rows]
+
+
+def unavailable(db, event_id, observed):
+    raise RetryableProcessingError("Incomplete simulator snapshot")
 
 
 def prepare_snapshot(db, now, scenario, simulator_url, http_transport):
@@ -64,9 +92,7 @@ def prepare_snapshot(db, now, scenario, simulator_url, http_transport):
             )
             source_snapshot, target_snapshot = capture(source), capture(target)
     except ConnectorError:
-        def unavailable(db, event_id, observed):
-            raise RetryableProcessingError("Incomplete simulator snapshot")
-        return unavailable
+        return None
 
     def apply(db, event_id, observed):
         nonlocal previous_check

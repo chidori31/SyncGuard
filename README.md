@@ -411,3 +411,9 @@ Retryable processing failures use deterministic jitter keyed by event and attemp
 ### Closed queue recovery benchmark
 
 Run python tools/benchmark_parallel_reconciliation.py --backend backend --workers 4 --events 48 --delay-ms 100 with TEST_DATABASE_URL set to a disposable PostgreSQL database. Repeat with --recover. The simulator delays each HTTP request and the outage phase processes each batch once using a fixed claim cutoff. The baseline uses no outage. Drain time starts after the outage and excludes its duration. Retries can already be eligible at that point. The experiment measures one integration and does not isolate the effect of jitter.
+
+### Intake circuit breaker
+
+Apply Alembic revision 768ffb403a11 before running the batch workers. A failed connector snapshot pauses further captures for that integration for 1, 2, 4, 8, 16, 32 and then 60 seconds. The PostgreSQL transaction lock admits one recovery probe. Successful capture clears the cooldown. Deferred deliveries keep their retry budget. This applies to batch intake for the demo integration. Manual reconciliation and the single-event helper are outside this policy.
+
+The --recover benchmark counts circuit_deferred during the failure phase and recovery_circuit_deferrals after restoring the simulator. The second count may include previously failed events that become eligible while the gate is still closed. The outage phase ends once every delivery has failed or been deferred, so compare HTTP request counts separately from drain time.

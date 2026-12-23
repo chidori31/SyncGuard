@@ -108,18 +108,21 @@ def run(args):
                 # failure phase cannot consume a second attempt.
                 cutoff = models.utcnow()
                 failed = set()
+                deferred = 0
                 outage_start = perf_counter()
                 while len(failed) < args.events:
                     with sessions.begin() as db:
                         rows = batch(db, cutoff, "outage", simulator_url=simulator)
-                        assert rows and all(state == "pending" and reason == "retry"
+                        assert rows and all(state == "pending" and reason in {"retry", "circuit_open"}
                                             for _, state, reason in rows)
+                        deferred += sum(reason == "circuit_open" for _, _, reason in rows)
                         assert failed.isdisjoint(row[0] for row in rows)
                         failed.update(row[0] for row in rows)
                 with sessions.begin() as db:
                     assert db.scalar(select(func.count()).select_from(models.IntakeReceipt)) == 1
                 recovery = {"outage_seconds": perf_counter() - outage_start,
-                            "outage_requests": stats["requests"], "retried_events": len(failed)}
+                            "outage_requests": stats["requests"], "retried_events": len(failed) - deferred,
+                            "circuit_deferred": deferred}
                 stats.update(requests=0, peak_inflight=0)
             start_gate = Barrier(args.workers + 1, timeout=30)
             completed = {}
@@ -142,10 +145,15 @@ def run(args):
                         stale_ids.add(event_id)
                     raise
 
+            gated = 0
+
             def count_batch(results):
-                nonlocal attempts, stale
-                attempts += len(results)
+                nonlocal attempts, stale, gated
                 for event_id, _, reason in results:
+                    if reason == "circuit_open" and args.recover:
+                        gated += 1
+                        continue
+                    attempts += 1
                     if reason == "stale":
                         stale += 1
                         stale_ids.add(event_id)
@@ -200,6 +208,7 @@ def run(args):
                 "delay_ms_per_http_request": args.delay_ms, "warmup_events": 1,
                 "drain_seconds": drain, "events_per_second": args.events / drain,
                 "handler_attempts": attempts, "stale_attempts": stale,
+                "recovery_circuit_deferrals": gated,
                 "stale_attempt_share": stale / attempts,
                 "events_with_stale_snapshot": len(stale_ids),
                 "event_stale_share": len(stale_ids) / args.events,

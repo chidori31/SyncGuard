@@ -62,6 +62,8 @@ class Integration(Base):
     last_successful_sync = Column(DateTime(timezone=True))
     entities_checked = Column(Integer, nullable=False, default=0)
     demo_anchor = Column(DateTime(timezone=True))
+    intake_retry_after = Column(DateTime(timezone=True))
+    intake_failures = Column(Integer, nullable=False, server_default="0")
     __table_args__ = (
         UniqueConstraint("organization_id", "id"),
         ForeignKeyConstraint(
