@@ -195,7 +195,10 @@ crash(80)
                 proc.kill()
     if external:
         with database.begin() as db:
-            assert db.scalar(text("select pg_try_advisory_xact_lock(:k)"), {"k": DEMO_CAPTURE_LOCK_ID})
+            # Process exit can precede PostgreSQL noticing the closed socket.
+            # Fail if the server does not release the transaction lock in time.
+            db.execute(text("SET LOCAL lock_timeout = '3s'"))
+            db.execute(text("select pg_advisory_xact_lock(:k)"), {"k": DEMO_CAPTURE_LOCK_ID})
     if after_commit:
         from app.intake_reconciliation import process_reconciliation_batch
 

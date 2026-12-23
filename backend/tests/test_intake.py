@@ -10,6 +10,33 @@ from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 
 
+def test_retry_spread_after_shared_outage(database):
+    from app.intake import accept_event, claim_ready, process_claimed, retry_delay
+
+    def outage(*args):
+        raise RetryableProcessingError
+
+    with database.begin() as db:
+        integration, _ = seed(db)
+        for i in range(32):
+            accept_event(db, integration.id, f"outage-{i}", {"entity_id": "5821"})
+        db.flush()
+        now = m.utcnow()
+        rows = claim_ready(db, now, limit=32)
+        assert len(rows) == 32
+        for attempt in (1, 2):
+            for row in rows:
+                assert process_claimed(db, row, now, outage)[1:] == ("pending", "retry")
+                assert row.available_at - now == retry_delay(row.event_id, attempt)
+            delays = {(row.available_at - now).total_seconds() for row in rows}
+            assert len(delays) >= 16
+            assert min(delays) >= 0.75 * 2**attempt
+            assert max(delays) <= 2**attempt
+            now += timedelta(seconds=2**attempt)
+        for row in rows:
+            assert process_claimed(db, row, now, outage)[1] == "dead"
+
+
 def test_concurrent_intake_and_worker_recovery(database):
     with database.begin() as db:
         integration, _ = seed(db)

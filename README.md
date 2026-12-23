@@ -403,3 +403,7 @@ Run tools/verify_intake_http.py with TEST_DATABASE_URL pointing at the disposabl
 ### Worker crash matrix
 
 Use a disposable TEST_DATABASE_URL and run python -m pytest -v backend/tests/test_intake_reconciliation.py -k worker_death. A child process flushes a receipt and incident in PostgreSQL. Four cases cover self-exit and external termination either before commit or after commit. External termination waits for a barrier and checks visibility plus the transaction advisory lock from another session. Before commit the retry must create exactly one receipt and incident. After commit no further batch may be claimed. HTTP uses the in-process simulator in this test.
+
+### Retry scheduling
+
+Retryable processing failures use deterministic jitter keyed by event and attempt. The first retry is eligible after 1.5–2 seconds and the second after 3–4 seconds. The third failure enters the dead-letter state. Deadline deferrals use a separate path. Eligibility is measured from the batch timestamp. Actual dispatch depends on processing time and polling.

@@ -1,4 +1,5 @@
 from datetime import timedelta
+from zlib import crc32
 
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
@@ -65,6 +66,14 @@ def process_one(db, now, apply=record_receipt):
     return process_claimed(db, rows[0], now, apply)[:2]
 
 
+def retry_delay(event_id, attempt):
+    """Spread simultaneous failures over the final quarter of each retry window."""
+    ceiling_ms = 1000 * (2 ** attempt)
+    window = ceiling_ms // 4
+    jitter = crc32(f"{event_id}:{attempt}".encode()) % (window + 1)
+    return timedelta(milliseconds=ceiling_ms - jitter)
+
+
 def process_claimed(db, row, now, apply):
     reason = None
     row.attempts += 1
@@ -78,7 +87,7 @@ def process_claimed(db, row, now, apply):
     except RetryableProcessingError:
         reason = "retry"
         row.state = "dead" if row.attempts >= 3 else "pending"
-        row.available_at = now + timedelta(seconds=2 ** row.attempts)
+        row.available_at = now + retry_delay(row.event_id, row.attempts)
     else:
         row.state = "processed"
     return row.event_id, row.state, reason
