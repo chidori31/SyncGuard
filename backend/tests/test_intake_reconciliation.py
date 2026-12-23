@@ -42,7 +42,8 @@ def test_shared_outage_gates_new_deliveries_across_sessions(database, monkeypatc
         assert worker.process_reconciliation_batch(db, now + timedelta(seconds=1), "baseline")[0][2] == "retry"
     with database.begin() as db:
         blocked = worker.process_reconciliation_batch(db, now + timedelta(seconds=2), "baseline")
-        assert len(blocked) == 16 and len(calls) == 2
+        assert len(blocked) == 1 and len(calls) == 2
+        assert all(row.attempts == 0 for row in db.scalars(select(m.IntakeDelivery)))
         assert db.get(m.Integration, worker.INTEGRATION_ID).intake_failures == 2
     for _ in range(2):
         with database.begin() as db:
@@ -51,6 +52,27 @@ def test_shared_outage_gates_new_deliveries_across_sessions(database, monkeypatc
         integration = db.get(m.Integration, worker.INTEGRATION_ID)
         assert integration.intake_retry_after is None and integration.intake_failures == 0
         assert db.query(m.IntakeReceipt).count() == 17
+
+
+def test_extended_connector_outage_preserves_delivery_budget(database, monkeypatch):
+    from app import intake_reconciliation as worker
+    from app.intake import accept_event, record_receipt
+
+    with database.begin() as db:
+        integration, _ = seed(db)
+        event_id, _ = accept_event(db, integration.id, "extended", {"entity_id": "5821"})
+    monkeypatch.setattr(worker, "prepare_snapshot", lambda *args: None)
+    now = m.utcnow() + timedelta(minutes=1)
+    for delay in (1, 2, 4, 8, 16, 32, 60, 60):
+        with database.begin() as db:
+            assert worker.process_reconciliation_batch(db, now, "baseline") == [(event_id, "pending", "retry")]
+            delivery = db.get(m.IntakeDelivery, event_id)
+            now += timedelta(seconds=delay)
+            assert delivery.available_at == now and delivery.attempts == 0
+    monkeypatch.setattr(worker, "prepare_snapshot", lambda *args: record_receipt)
+    with database.begin() as db:
+        assert worker.process_reconciliation_batch(db, now, "baseline") == [(event_id, "processed", None)]
+        assert db.get(m.IntakeDelivery, event_id).attempts == 1
 
 
 @pytest.mark.parametrize("failure", [429, 500, 503, "timeout", "malformed", "target"])

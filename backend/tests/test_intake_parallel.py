@@ -246,6 +246,6 @@ def test_batch_failure_uses_one_connector_retry_budget_for_the_shared_read(datab
         )
         assert {event_id for event_id, state, reason in result
                 if state == "pending" and reason == "retry"} == expected
-        assert all(row.attempts == 1 for row in db.scalars(select(m.IntakeDelivery)))
+        assert all(row.attempts == 0 for row in db.scalars(select(m.IntakeDelivery)))
         assert db.scalars(select(m.IntakeReceipt)).all() == []
     assert attempts == ["/bitrix/rest/crm.item.list"] * 3

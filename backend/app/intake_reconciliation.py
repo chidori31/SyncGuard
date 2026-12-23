@@ -62,21 +62,22 @@ def process_reconciliation_batch(db, now, scenario, *, simulator_url=None, http_
     if apply_snapshot is None:
         # Count failed captures, not the number of deliveries sharing one capture.
         delay = min(60, 2 ** min(failures, 6))
+        next_probe = max(now, m.utcnow()) + timedelta(seconds=delay)
         db.execute(update(m.Integration).where(m.Integration.id == INTEGRATION_ID).values(
             intake_failures=min(7, failures + 1),
-            intake_retry_after=max(now, m.utcnow()) + timedelta(seconds=delay),
+            intake_retry_after=next_probe,
         ))
 
-        apply_snapshot = unavailable
+        # No delivery has been evaluated yet. A shared outage must not
+        # exhaust per-event retries merely because a row led the probe.
+        for row in rows:
+            row.available_at = next_probe
+        return [(row.event_id, "pending", "retry") for row in rows]
     elif failures:
         db.execute(update(m.Integration).where(m.Integration.id == INTEGRATION_ID).values(
             intake_failures=0, intake_retry_after=None,
         ))
     return [process_claimed(db, row, now, apply_snapshot) for row in rows]
-
-
-def unavailable(db, event_id, observed):
-    raise RetryableProcessingError("Incomplete simulator snapshot")
 
 
 def prepare_snapshot(db, now, scenario, simulator_url, http_transport):

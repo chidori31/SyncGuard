@@ -95,6 +95,9 @@ def run(args):
                 else:
                     assert process_one(db, models.utcnow(), apply=handler)[1] == "processed"
             stats.update(requests=0, peak_inflight=0)
+            if args.stream:
+                from stream_recovery import measure
+                return measure(args, sessions, integration_id, simulator, stats)
 
             with sessions.begin() as db:
                 for index in range(args.events):
@@ -230,8 +233,11 @@ if __name__ == "__main__":
     parser.add_argument("--events", type=int, default=24)
     parser.add_argument("--delay-ms", type=float, default=100)
     parser.add_argument("--timeout", type=float, default=120)
+    parser.add_argument("--stream", action="store_true", help="Deliver 5 events/s during an 18s outage")
     parser.add_argument("--recover", action="store_true", help="Fail one CRM snapshot per batch before drain")
     args = parser.parse_args()
+    if args.stream and (args.recover or args.events < 100 or args.timeout < args.events / 5 + 15):
+        parser.error("--stream requires >=100 events, sufficient timeout and no --recover")
     if args.workers < 1 or args.events < 1 or args.delay_ms < 0:
         parser.error("Use positive workers and events, and non-negative delay")
     print(json.dumps(run(args)))
