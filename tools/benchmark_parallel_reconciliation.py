@@ -102,6 +102,25 @@ def run(args):
                     accept_event(db, integration_id, f"bench-{index}", {"entity_id": deal_id})
 
             lock = Lock()
+            recovery = {}
+            if args.recover:
+                # One failure per delivery. Freeze the claim cutoff so the
+                # failure phase cannot consume a second attempt.
+                cutoff = models.utcnow()
+                failed = set()
+                outage_start = perf_counter()
+                while len(failed) < args.events:
+                    with sessions.begin() as db:
+                        rows = batch(db, cutoff, "outage", simulator_url=simulator)
+                        assert rows and all(state == "pending" and reason == "retry"
+                                            for _, state, reason in rows)
+                        assert failed.isdisjoint(row[0] for row in rows)
+                        failed.update(row[0] for row in rows)
+                with sessions.begin() as db:
+                    assert db.scalar(select(func.count()).select_from(models.IntakeReceipt)) == 1
+                recovery = {"outage_seconds": perf_counter() - outage_start,
+                            "outage_requests": stats["requests"], "retried_events": len(failed)}
+                stats.update(requests=0, peak_inflight=0)
             start_gate = Barrier(args.workers + 1, timeout=30)
             completed = {}
             stale_ids = set()
@@ -186,6 +205,7 @@ def run(args):
                 "event_stale_share": len(stale_ids) / args.events,
                 "completion_seconds": sorted(stamp - started for stamp in completed.values()),
                 **stats,
+                **recovery,
             }
     finally:
         engine.dispose()
@@ -201,6 +221,7 @@ if __name__ == "__main__":
     parser.add_argument("--events", type=int, default=24)
     parser.add_argument("--delay-ms", type=float, default=100)
     parser.add_argument("--timeout", type=float, default=120)
+    parser.add_argument("--recover", action="store_true", help="Fail one CRM snapshot per batch before drain")
     args = parser.parse_args()
     if args.workers < 1 or args.events < 1 or args.delay_ms < 0:
         parser.error("Use positive workers and events, and non-negative delay")

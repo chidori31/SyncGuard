@@ -407,3 +407,7 @@ Use a disposable TEST_DATABASE_URL and run python -m pytest -v backend/tests/tes
 ### Retry scheduling
 
 Retryable processing failures use deterministic jitter keyed by event and attempt. The first retry is eligible after 1.5–2 seconds and the second after 3–4 seconds. The third failure enters the dead-letter state. Deadline deferrals use a separate path. Eligibility is measured from the batch timestamp. Actual dispatch depends on processing time and polling.
+
+### Closed queue recovery benchmark
+
+Run python tools/benchmark_parallel_reconciliation.py --backend backend --workers 4 --events 48 --delay-ms 100 with TEST_DATABASE_URL set to a disposable PostgreSQL database. Repeat with --recover. The simulator delays each HTTP request and the outage phase processes each batch once using a fixed claim cutoff. The baseline uses no outage. Drain time starts after the outage and excludes its duration. Retries can already be eligible at that point. The experiment measures one integration and does not isolate the effect of jitter.
