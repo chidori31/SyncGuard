@@ -437,3 +437,9 @@ DB_POOL_SIZE (5) and DB_MAX_OVERFLOW (10) bound each engine to 15 connections by
 With TEST_DATABASE_URL set to a disposable PostgreSQL instance, run `python tools/benchmark_pool.py`. Twelve callers share a warmed pool with no overflow, a 250 ms checkout limit and a simulated 100 ms transaction. The tool repeats each size three times and verifies another query after the burst. This measures client-side contention. Production sizing requires actual transaction durations and concurrency.
 
 Queue age is read directly from PostgreSQL so a recently drained backlog is immediately visible. Caching that value in Redis would add a second freshness policy. Measure aggregate query latency at the intended polling rate before introducing a cache or partitioning the event table.
+
+### Lock contention control
+
+With TEST_DATABASE_URL set, run `python -m pytest -q backend/tests/test_intake_deadlock.py`. Two transactions reserve different deliveries and synchronize at a barrier. The blocking control locks rows in reverse order. PostgreSQL cancels one transaction with SQLSTATE 40P01 and rolls back its update. The queue version calls claim_ready under the same initial locks. FOR UPDATE SKIP LOCKED allows each transaction to keep its own delivery and both commit. This does not exclude other lock cycles in application code.
+
+The synthetic claim benchmark uses a temporary single table with 1% pending rows. Previous local median execution times before and after the partial index were 0.651/0.047 ms at 10k, 4.215/0.040 ms at 100k and 53.028/0.049 ms at 1M. The lab query does not include the integration join or queue health aggregation. These results support keeping the partial index. They do not establish a need for a second queue store or partition maintenance. Revisit partitioning for retention deletes or measured table maintenance pressure.
