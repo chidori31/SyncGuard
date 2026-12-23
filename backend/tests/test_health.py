@@ -77,6 +77,24 @@ def test_pool_saturation_and_recovery(database, monkeypatch):
         pool.dispose()
 
 
+def test_v1_database_connection_refused_is_sanitized(monkeypatch):
+    import socket
+
+    from app import main
+    from app.core import Settings
+    from app.services import INTEGRATION_ID
+
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        url = f"postgresql+psycopg://user:dummy@127.0.0.1:{sock.getsockname()[1]}/db?connect_timeout=1"
+        monkeypatch.setattr(main, "settings", lambda: Settings(database_url=url))
+        with TestClient(app) as client:
+            response = client.get(f"/api/v1/integrations/{INTEGRATION_ID}/events")
+            assert response.status_code == 503
+            assert response.headers["X-Request-ID"]
+            assert response.json() == {"detail": "Database temporarily unavailable"}
+
+
 def test_database_failure_is_correlated_and_sanitized(monkeypatch):
     import json
     from uuid import UUID

@@ -24,6 +24,7 @@ class ApiCredential(BaseModel):
 
 
 class Settings(BaseSettings):
+    db_async_pool_size: int = Field(default=3, ge=1, le=100)
     intake_per_second: int = Field(default=0, ge=0)
     intake_max_pending: int = Field(default=0, ge=0)
     db_pool_size: int = Field(default=5, ge=1, le=100)

@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from app import models as m
 from app import services as svc
-from app.access import DB, Identity, Operator, demo_only
+from app.access import DB, AsyncDB, AsyncIdentity, AsyncOperator, Identity, Operator, demo_only
 from app.core import settings
 from app.intake import EventConflict, IntakeLimit, admit_event
 from app.scenarios import SCENARIOS, Scenario
@@ -280,30 +280,32 @@ def ingest_event(integration_id: str, body: IntakeRequest, db: DB, response: Res
 
 
 @intake_v1.post("/integrations/{integration_id}/events")
-def ingest_event_v1(integration_id: UUID, body: IntakeRequest, db: DB, response: Response, principal: Operator):
-    return ingest_event(str(integration_id), body, db, response, principal)
+async def ingest_event_v1(
+    integration_id: UUID, body: IntakeRequest, db: AsyncDB, response: Response, principal: AsyncOperator,
+):
+    return await db.run_sync(lambda session: ingest_event(str(integration_id), body, session, response, principal))
 
 
 @intake_v1.get("/integrations/{integration_id}/events/health")
-def intake_health_v1(integration_id: UUID, db: DB, principal: Identity):
+async def intake_health_v1(integration_id: UUID, db: AsyncDB, principal: AsyncIdentity):
     from app.intake import queue_health
 
-    require_intake_access(db, str(integration_id), principal)
-    return queue_health(db, str(integration_id), m.utcnow())
+    await db.run_sync(require_intake_access, str(integration_id), principal)
+    return await db.run_sync(queue_health, str(integration_id), m.utcnow())
 
 
 @intake_v1.get("/integrations/{integration_id}/events")
-def list_events_v1(
+async def list_events_v1(
     integration_id: UUID,
-    db: DB,
-    principal: Identity,
+    db: AsyncDB,
+    principal: AsyncIdentity,
     state: Literal["pending", "processed", "dead"] | None = None,
     order: Literal["asc", "desc"] = "asc",
     cursor: UUID | None = None,
     limit: int = Query(25, ge=1, le=100),
 ):
     """List event metadata for an integration visible to the current principal."""
-    require_intake_access(db, str(integration_id), principal)
+    await db.run_sync(require_intake_access, str(integration_id), principal)
     event = m.IntakeEvent
     delivery = m.IntakeDelivery
     query = select(event.id, event.event_key, delivery.state, delivery.attempts, delivery.available_at).join(
@@ -314,7 +316,7 @@ def list_events_v1(
     if cursor is not None:
         query = query.where(event.id > str(cursor) if order == "asc" else event.id < str(cursor))
     query = query.order_by(event.id.asc() if order == "asc" else event.id.desc()).limit(limit + 1)
-    rows = db.execute(query).mappings().all()
+    rows = (await db.execute(query)).mappings().all()
     return {
         "items": [dict(row) for row in rows[:limit]],
         "next_cursor": rows[limit - 1]["id"] if len(rows) > limit else None,
@@ -322,16 +324,16 @@ def list_events_v1(
 
 
 @intake_v1.post("/integrations/{integration_id}/events/{event_id}/replay")
-def replay_event_v1(integration_id: UUID, event_id: UUID, db: DB, principal: Operator):
+async def replay_event_v1(integration_id: UUID, event_id: UUID, db: AsyncDB, principal: AsyncOperator):
     from app.intake import replay_dead
 
-    require_intake_access(db, str(integration_id), principal)
-    event = db.get(m.IntakeEvent, str(event_id))
+    await db.run_sync(require_intake_access, str(integration_id), principal)
+    event = await db.get(m.IntakeEvent, str(event_id))
     if event is None or event.integration_id != str(integration_id):
         raise HTTPException(404, "Event not found")
-    if not replay_dead(db, event.id, m.utcnow()):
+    if not await db.run_sync(replay_dead, event.id, m.utcnow()):
         raise HTTPException(409, "Delivery not eligible for replay")
-    db.commit()
+    await db.commit()
     return {"event_id": str(event_id), "state": "pending"}
 
 

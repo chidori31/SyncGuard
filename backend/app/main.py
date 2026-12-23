@@ -1,3 +1,4 @@
+from contextlib import asynccontextmanager
 from time import perf_counter
 from uuid import uuid4
 
@@ -8,10 +9,20 @@ from sqlalchemy.exc import OperationalError, SQLAlchemyError
 from sqlalchemy.exc import TimeoutError as PoolTimeout
 
 from app.api import intake_v1, router
-from app.core import event
-from app.db import engine
+from app.core import event, settings
+from app.db import build_async_engine, engine
 
-app = FastAPI(title="SyncGuard", version="0.3.0")
+
+@asynccontextmanager
+async def lifespan(application):
+    application.state.intake_engine = build_async_engine(settings())
+    try:
+        yield
+    finally:
+        await application.state.intake_engine.dispose()
+
+
+app = FastAPI(title="SyncGuard", version="0.3.0", lifespan=lifespan)
 app.include_router(router)
 app.include_router(intake_v1)
 

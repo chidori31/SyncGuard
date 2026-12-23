@@ -4,10 +4,11 @@ from typing import Annotated, Literal
 
 from fastapi import Depends, HTTPException, Security
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
 from app.core import Settings, settings
-from app.db import get_session
+from app.db import get_async_session, get_session
 from app.models import User
 from app.services import ORG_ID
 
@@ -37,6 +38,14 @@ def current_principal(db: DB, bearer: Bearer, config: Annotated[Settings, Depend
 
 
 Identity = Annotated[Principal, Depends(current_principal)]
+AsyncDB = Annotated[AsyncSession, Depends(get_async_session)]
+
+
+async def async_principal(db: AsyncDB, bearer: Bearer, config: Annotated[Settings, Depends(settings)]) -> Principal:
+    return await db.run_sync(current_principal, bearer, config)
+
+
+AsyncIdentity = Annotated[Principal, Depends(async_principal)]
 
 
 def require_operator(principal: Identity) -> Principal:
@@ -51,3 +60,10 @@ def demo_only(principal: Identity) -> None:
 
 
 Operator = Annotated[Principal, Depends(require_operator)]
+
+
+async def async_operator(principal: AsyncIdentity) -> Principal:
+    return require_operator(principal)
+
+
+AsyncOperator = Annotated[Principal, Depends(async_operator)]

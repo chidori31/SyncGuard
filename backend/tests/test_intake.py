@@ -246,7 +246,7 @@ def test_queue_age_survives_deferral_and_unknown_legacy_dates(database):
 def test_replay_requires_operator_scope_and_dead_state(database):
     from uuid import uuid4
 
-    from app.access import Principal, current_principal
+    from app.access import Principal, async_principal
 
     with database.begin() as db:
         integration, _ = seed(db)
@@ -270,15 +270,15 @@ def test_replay_requires_operator_scope_and_dead_state(database):
             with database.begin() as db:
                 db.get(m.IntakeDelivery, event_id).state = "dead"
                 db.get(m.IntakeWakeup, event_id).published_at = m.utcnow()
-            app.dependency_overrides[current_principal] = lambda: Principal(org, "viewer")
+            app.dependency_overrides[async_principal] = lambda: Principal(org, "viewer")
             assert client.post(path).status_code == 403
-            app.dependency_overrides[current_principal] = lambda: Principal(str(uuid4()), "operator")
+            app.dependency_overrides[async_principal] = lambda: Principal(str(uuid4()), "operator")
             assert client.post(path).status_code == 404
-            app.dependency_overrides[current_principal] = lambda: Principal(org, "operator")
+            app.dependency_overrides[async_principal] = lambda: Principal(org, "operator")
             assert client.post(path).json() == {"event_id": event_id, "state": "pending"}
             with database.begin() as db:
                 assert db.get(m.IntakeWakeup, event_id).published_at is None
             assert client.post(path).status_code == 409
     finally:
-        app.dependency_overrides.pop(current_principal, None)
+        app.dependency_overrides.pop(async_principal, None)
         app.dependency_overrides.pop(get_session, None)
