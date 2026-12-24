@@ -9,6 +9,8 @@ import httpx
 
 
 def verify(base_url):
+    if not __debug__:
+        raise RuntimeError("Acceptance checks require Python assertions")
     # This tool mutates demo incident state. Restrict it to a local test deployment.
     if urlsplit(base_url).hostname not in {"localhost", "127.0.0.1", "::1"}:
         raise ValueError("Acceptance tests require a local demo URL")
@@ -41,6 +43,9 @@ def verify(base_url):
             )
             return data
 
+        # A missing proxy rule returns the SPA with HTTP 200 instead of JSON.
+        if get("/ready") != {"status": "ready"}:
+            raise RuntimeError("The proxy did not report backend readiness")
         run("baseline", "BROKEN")
         original = {row["type"]: row["id"] for row in get("/api/incidents") if row["status"] != "RESOLVED"}
         assert set(original) == {"missing_target", "wrong_amount"}
