@@ -44,7 +44,7 @@ def bitrix(
             "contactId": e.attributes.customer_id,
             "createdTime": e.created_at.isoformat(),
             "updatedTime": e.updated_at.isoformat(),
-            "movedTime": e.attributes.status_changed_at.isoformat(),
+            "movedTime": e.attributes.status_changed_at.isoformat() if e.attributes.status_changed_at else None,
         }
         for e in source.entities
     ]
@@ -81,6 +81,6 @@ def one_c(
     response = {"value": rows[skip : skip + 2], "odata.count": str(len(rows))}
     if skip + 2 < len(rows):
         query = dict(request.query_params)
-        query["$skip"] = skip + 2
+        query["$skip"] = str(skip + 2)
         response["odata.nextLink"] = str(request.url.replace(query=urlencode(query)))
     return response

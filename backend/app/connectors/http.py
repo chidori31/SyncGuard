@@ -16,6 +16,9 @@ from app.normalization import Attributes, NormalizedEntity, identifier, normaliz
 
 
 class HTTPConnector:
+    def fetch_entities(self) -> list[NormalizedEntity]:
+        raise NotImplementedError
+
     def __init__(
         self,
         base_url: str | SecretStr,

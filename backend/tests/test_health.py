@@ -131,3 +131,17 @@ def test_database_failure_is_correlated_and_sanitized(monkeypatch):
     assert records[0]["request_id"] == request_id
     assert records[0]["status"] == 503
     assert "secret" not in json.dumps(records)
+
+
+def test_async_connection_rejects_repeated_timeout_without_disclosing_dsn():
+    from types import SimpleNamespace
+
+    import pytest
+    from app.db import build_async_engine
+    from pydantic import SecretStr
+
+    config = SimpleNamespace(
+        database_url=SecretStr("postgresql+psycopg://user:dummy@127.0.0.1/db?connect_timeout=1&connect_timeout=2")
+    )
+    with pytest.raises(ValueError, match="^connect_timeout must occur once$"):
+        build_async_engine(config)

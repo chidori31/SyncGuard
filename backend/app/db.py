@@ -27,7 +27,10 @@ def build_engine(config, **options):
 def build_async_engine(config):
     # Keep URI options (including search_path and TLS) for asyncpg's own DSN parser.
     url = make_url(config.database_url.get_secret_value())
-    timeout = float(url.query.get("connect_timeout", 5))
+    raw_timeout = url.query.get("connect_timeout", "5")
+    if not isinstance(raw_timeout, str):
+        raise ValueError("connect_timeout must occur once")
+    timeout = float(raw_timeout)
     dsn = url.difference_update_query(["connect_timeout"]).set(drivername="postgresql")
     return create_async_engine(
         "postgresql+asyncpg://",
@@ -50,7 +53,7 @@ async def get_async_session(request: Request):
     except DBAPIError as exc:
         if not exc.connection_invalidated:
             raise
-        raise OperationalError(None, None, exc.orig) from exc
+        raise OperationalError(None, None, exc.orig if exc.orig is not None else exc) from exc
 
 
 engine = build_engine(settings())

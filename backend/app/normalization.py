@@ -37,12 +37,14 @@ def normalize_bitrix(raw: dict[str, Any]) -> NormalizedEntity:
         external_id=identifier(raw["ID"]),
         created_at=raw["DATE_CREATE"],
         updated_at=raw["DATE_MODIFY"],
-        attributes=Attributes(
-            status=raw["STAGE_ID"],
-            amount=str(raw["OPPORTUNITY"]),
-            currency=raw["CURRENCY_ID"],
-            customer_id=identifier(raw["CONTACT_ID"]),
-            status_changed_at=raw["WON_AT"],
+        attributes=Attributes.model_validate(
+            dict(
+                status=raw["STAGE_ID"],
+                amount=str(raw["OPPORTUNITY"]),
+                currency=raw["CURRENCY_ID"],
+                customer_id=identifier(raw["CONTACT_ID"]),
+                status_changed_at=raw["WON_AT"],
+            )
         ),
     )
 
@@ -54,10 +56,12 @@ def normalize_1c(raw: dict[str, Any]) -> NormalizedEntity:
         external_id=identifier(raw["Ref_Key"]),
         created_at=raw["Date"],
         updated_at=raw["UpdatedAt"],
-        attributes=Attributes(
-            amount=str(raw["Total"]),
-            currency=raw["Currency"],
-            customer_id=identifier(raw["Customer"]),
-            external_reference=identifier(raw["CRMDealID"]) if raw.get("CRMDealID") not in (None, "") else None,
+        attributes=Attributes.model_validate(
+            dict(
+                amount=str(raw["Total"]),
+                currency=raw["Currency"],
+                customer_id=identifier(raw["Customer"]),
+                external_reference=identifier(raw["CRMDealID"]) if raw.get("CRMDealID") not in (None, "") else None,
+            )
         ),
     )

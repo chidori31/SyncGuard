@@ -11,7 +11,7 @@ from app.connectors.base import ConnectorError
 from app.core import event
 from app.normalization import NormalizedEntity
 from app.rules import RuleSpec, evaluate
-from app.scenarios import SCENARIOS, fixture
+from app.scenarios import SCENARIOS, Scenario, fixture
 
 ORG_ID = str(uuid5(NAMESPACE_URL, "syncguard/demo/organization"))
 INTEGRATION_ID = str(uuid5(NAMESPACE_URL, "syncguard/demo/integration"))
@@ -214,7 +214,7 @@ def run_demo(
     now=None,
     source_connector=None,
     target_connector=None,
-    scenario="baseline",
+    scenario: Scenario = "baseline",
     transport="memory",
     simulator_url=None,
     source_external_id=None,
@@ -318,13 +318,15 @@ def run_demo(
         integration.last_check = now
         run.completed_at = now
         event("connector_check", status="healthy", run_id=run.id)
-        spec = RuleSpec(
-            maximum_delay=rule.maximum_delay,
-            source_entity_type=rule.source_entity_type,
-            target_entity_type=rule.target_entity_type,
-            source_condition=rule.source_condition,
-            match_strategy=rule.match_strategy,
-            severity=rule.severity,
+        spec = RuleSpec.model_validate(
+            {
+                "maximum_delay": rule.maximum_delay,
+                "source_entity_type": rule.source_entity_type,
+                "target_entity_type": rule.target_entity_type,
+                "source_condition": rule.source_condition,
+                "match_strategy": rule.match_strategy,
+                "severity": rule.severity,
+            }
         )
         outcomes, created = [], 0
         for entity in targets:

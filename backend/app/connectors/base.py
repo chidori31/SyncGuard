@@ -15,10 +15,12 @@ class ConnectorProtocol(Protocol):
 
 
 class MemoryConnector:
+    metrics: dict[str, int | bool]
+
     def __init__(self, entities: list[NormalizedEntity]):
         self.entities = entities
 
-    def healthcheck(self):
+    def healthcheck(self) -> bool:
         return True
 
     def fetch_entities(self):
