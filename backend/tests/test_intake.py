@@ -50,9 +50,16 @@ def test_http_backpressure_is_atomic_and_duplicates_are_free(database, monkeypat
             yield db
 
     app.dependency_overrides[get_session] = sessions
-    bodies = [{"event_key": str(i), "entity_id": "invoice",
-               "occurred_at": "2026-01-01T10:00:00Z", "amount": "17", "currency": "RUB"}
-              for i in range(10)]
+    bodies = [
+        {
+            "event_key": str(i),
+            "entity_id": "invoice",
+            "occurred_at": "2026-01-01T10:00:00Z",
+            "amount": "17",
+            "currency": "RUB",
+        }
+        for i in range(10)
+    ]
     try:
         with TestClient(app) as client, ThreadPoolExecutor(max_workers=5) as pool:
             responses = list(pool.map(lambda body: client.post(path, json=body), bodies))
@@ -81,9 +88,12 @@ def test_rolling_window_is_per_integration_and_expires(database):
     config = Settings(intake_per_second=1)
     with database.begin() as db:
         integration, _ = seed(db)
-        second = m.Integration(organization_id=integration.organization_id, name="Second",
-                               source_connector_id=integration.source_connector_id,
-                               target_connector_id=integration.target_connector_id)
+        second = m.Integration(
+            organization_id=integration.organization_id,
+            name="Second",
+            source_connector_id=integration.source_connector_id,
+            target_connector_id=integration.target_connector_id,
+        )
         db.add(second)
         db.flush()
         identity, _ = admit_event(db, integration.id, "first", {}, config)
@@ -105,16 +115,20 @@ def test_concurrent_intake_and_worker_recovery(database):
             yield db
 
     app.dependency_overrides[get_session] = sessions
-    payload = {"event_key": "import-1", "entity_id": "invoice-1",
-               "occurred_at": "2026-01-01T10:00:00+03:00", "amount": "17.00",
-               "currency": "RUB"}
+    payload = {
+        "event_key": "import-1",
+        "entity_id": "invoice-1",
+        "occurred_at": "2026-01-01T10:00:00+03:00",
+        "amount": "17.00",
+        "currency": "RUB",
+    }
     path = f"/api/integrations/{integration_id}/events"
     try:
         with TestClient(app) as client, ThreadPoolExecutor(max_workers=4) as pool:
             responses = list(pool.map(lambda _: client.post(path, json=payload), range(4)))
             assert sorted(res.status_code for res in responses) == [200, 200, 200, 201]
             ids = {res.json()["event_id"] for res in responses}
-            event_id, = ids
+            (event_id,) = ids
             equivalent = payload | {"amount": "17", "occurred_at": "2026-01-01T07:00:00Z"}
             assert client.post(path, json=equivalent).json() == {"event_id": event_id, "created": False}
             assert client.post(path, json=payload | {"amount": "18.00"}).status_code == 409
@@ -147,6 +161,7 @@ def test_concurrent_intake_and_worker_recovery(database):
         assert db.scalar(select(func.count()).select_from(m.IntakeReceipt)) == 1
         assert db.get(m.IntakeEvent, event_id).payload["occurred_at"].endswith("07:00:00+00:00")
 
+
 def test_dead_delivery_replay_is_targeted_and_idempotent(database):
     from app.intake import accept_event, replay_dead
 
@@ -170,6 +185,7 @@ def test_dead_delivery_replay_is_targeted_and_idempotent(database):
         assert not replay_dead(db, event_id, now)
         assert db.get(m.IntakeReceipt, event_id) is not None
 
+
 def test_versioned_queue_filters_and_paginates_without_exposing_other_integrations(database):
     from app.db import get_session
     from app.intake import accept_event, process_one
@@ -180,7 +196,8 @@ def test_versioned_queue_filters_and_paginates_without_exposing_other_integratio
     with database.begin() as db:
         integration, _ = seed(db)
         foreign = m.Integration(
-            organization_id=integration.organization_id, name="Other integration",
+            organization_id=integration.organization_id,
+            name="Other integration",
             source_connector_id=integration.source_connector_id,
             target_connector_id=integration.target_connector_id,
         )
@@ -239,7 +256,9 @@ def test_queue_age_survives_deferral_and_unknown_legacy_dates(database):
             db.get(m.IntakeDelivery, identity).available_at = now + timedelta(hours=1)
         db.flush()
         assert queue_health(db, integration.id, now) == {
-            "pending": 2, "unknown_age": 1, "oldest_known_seconds": 90,
+            "pending": 2,
+            "unknown_age": 1,
+            "oldest_known_seconds": 90,
         }
 
 
@@ -260,10 +279,16 @@ def test_replay_requires_operator_scope_and_dead_state(database):
     try:
         with TestClient(app) as client:
             base = f"/api/v1/integrations/{iid}/events"
-            created = client.post(base, json={
-                "event_key": "browser-replay", "entity_id": "5821",
-                "occurred_at": "2026-01-01T10:00:00Z", "amount": "17.00", "currency": "RUB",
-            })
+            created = client.post(
+                base,
+                json={
+                    "event_key": "browser-replay",
+                    "entity_id": "5821",
+                    "occurred_at": "2026-01-01T10:00:00Z",
+                    "amount": "17.00",
+                    "currency": "RUB",
+                },
+            )
             event_id = created.json()["event_id"]
             path = f"{base}/{event_id}/replay"
             assert client.post(path).status_code == 409

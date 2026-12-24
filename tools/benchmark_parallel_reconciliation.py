@@ -38,8 +38,12 @@ def delayed_simulator(app, delay, stats):
                 try:
                     sleep(delay)
                     body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
-                    response = client.request(self.command, "http://" + self.headers["Host"] + self.path,
-                                              content=body, headers=dict(self.headers))
+                    response = client.request(
+                        self.command,
+                        "http://" + self.headers["Host"] + self.path,
+                        content=body,
+                        headers=dict(self.headers),
+                    )
                     self.send_response(response.status_code)
                     self.send_header("Content-Type", response.headers["Content-Type"])
                     self.send_header("Content-Length", str(len(response.content)))
@@ -70,8 +74,9 @@ def run(args):
     # PostgreSQL advisory keys are database-wide even with an isolated search_path.
     # All threads in this standalone benchmark must share the same two keys.
     key = -(uuid4().int % (2**62) + 1)
-    with patch.object(services, "LOCK_ID", key), patch.object(
-        intake_reconciliation, "DEMO_CAPTURE_LOCK_ID", key - 1, create=True
+    with (
+        patch.object(services, "LOCK_ID", key),
+        patch.object(intake_reconciliation, "DEMO_CAPTURE_LOCK_ID", key - 1, create=True),
     ):
         return run_isolated(args)
 
@@ -91,8 +96,9 @@ def run_isolated(args):
     with admin.begin() as conn:
         conn.execute(text(f'CREATE SCHEMA "{schema}"'))
         version = conn.scalar(text("SHOW server_version"))
-    engine = create_engine(url, hide_parameters=True, pool_size=args.workers + 1,
-                           connect_args={"options": f"-csearch_path={schema}"})
+    engine = create_engine(
+        url, hide_parameters=True, pool_size=args.workers + 1, connect_args={"options": f"-csearch_path={schema}"}
+    )
     sessions = sessionmaker(engine)
     try:
         Base.metadata.create_all(engine)
@@ -111,6 +117,7 @@ def run_isolated(args):
             stats.update(requests=0, peak_inflight=0)
             if args.stream:
                 from stream_recovery import measure
+
                 return measure(args, sessions, integration_id, simulator, stats)
 
             with sessions.begin() as db:
@@ -130,16 +137,20 @@ def run_isolated(args):
                 while len(failed) < args.events:
                     with sessions.begin() as db:
                         rows = batch(db, cutoff, "outage", simulator_url=simulator)
-                        assert rows and all(state == "pending" and reason in {"retry", "circuit_open"}
-                                            for _, state, reason in rows)
+                        assert rows and all(
+                            state == "pending" and reason in {"retry", "circuit_open"} for _, state, reason in rows
+                        )
                         deferred += sum(reason == "circuit_open" for _, _, reason in rows)
                         assert failed.isdisjoint(row[0] for row in rows)
                         failed.update(row[0] for row in rows)
                 with sessions.begin() as db:
                     assert db.scalar(select(func.count()).select_from(models.IntakeReceipt)) == 1
-                recovery = {"outage_seconds": perf_counter() - outage_start,
-                            "outage_requests": stats["requests"], "retried_events": len(failed) - deferred,
-                            "circuit_deferred": deferred}
+                recovery = {
+                    "outage_seconds": perf_counter() - outage_start,
+                    "outage_requests": stats["requests"],
+                    "retried_events": len(failed) - deferred,
+                    "circuit_deferred": deferred,
+                }
                 stats.update(requests=0, peak_inflight=0)
             start_gate = Barrier(args.workers + 1, timeout=30)
             completed = {}
@@ -213,18 +224,27 @@ def run_isolated(args):
                 raise RuntimeError("Unexpected retry in the healthy simulator benchmark")
             with sessions.begin() as db:
                 assert db.scalar(select(func.count()).select_from(models.IntakeReceipt)) == args.events + 1
-                assert not db.scalar(select(func.count()).select_from(models.IntakeDelivery)
-                                     .where(models.IntakeDelivery.state != "processed"))
+                assert not db.scalar(
+                    select(func.count())
+                    .select_from(models.IntakeDelivery)
+                    .where(models.IntakeDelivery.state != "processed")
+                )
             return {
                 "revision": subprocess.check_output(
                     ["git", "-C", str(args.backend), "rev-parse", "HEAD"], text=True
                 ).strip(),
                 "delivery_mode": "batch" if batch is not None else "single",
-                "integration_count": 1, "entity_ids": ["5821", "5822", "5823"],
-                "postgres": version, "workers": args.workers, "events": args.events,
-                "delay_ms_per_http_request": args.delay_ms, "warmup_events": 1,
-                "drain_seconds": drain, "events_per_second": args.events / drain,
-                "handler_attempts": attempts, "stale_attempts": stale,
+                "integration_count": 1,
+                "entity_ids": ["5821", "5822", "5823"],
+                "postgres": version,
+                "workers": args.workers,
+                "events": args.events,
+                "delay_ms_per_http_request": args.delay_ms,
+                "warmup_events": 1,
+                "drain_seconds": drain,
+                "events_per_second": args.events / drain,
+                "handler_attempts": attempts,
+                "stale_attempts": stale,
                 "recovery_circuit_deferrals": gated,
                 "stale_attempt_share": stale / attempts,
                 "events_with_stale_snapshot": len(stale_ids),

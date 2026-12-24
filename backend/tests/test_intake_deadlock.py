@@ -1,4 +1,5 @@
 """Compare reversed blocking locks with the queue's nonblocking claims."""
+
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 

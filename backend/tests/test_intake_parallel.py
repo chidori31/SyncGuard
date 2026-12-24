@@ -12,8 +12,7 @@ def prepare(database, count):
     with database.begin() as db:
         integration, _ = seed(db)
         return {
-            accept_event(db, integration.id, f"parallel-{index}", {"entity_id": "5821"})[0]
-            for index in range(count)
+            accept_event(db, integration.id, f"parallel-{index}", {"entity_id": "5821"})[0] for index in range(count)
         }
 
 
@@ -82,8 +81,7 @@ def test_reconciliation_advisory_lock_serializes_queue_workers(database):
                 assert not observer.scalar(text("select pg_try_advisory_xact_lock(:key)"), {"key": LOCK_ID})
                 deadline = monotonic() + 2
                 while monotonic() < deadline:
-                    if observer.scalar(text("select cardinality(pg_blocking_pids(:pid))"),
-                                       {"pid": backend["pid"]}):
+                    if observer.scalar(text("select cardinality(pg_blocking_pids(:pid))"), {"pid": backend["pid"]}):
                         break
                 else:
                     raise AssertionError("PostgreSQL did not report the second worker as blocked")
@@ -92,6 +90,7 @@ def test_reconciliation_advisory_lock_serializes_queue_workers(database):
             release.set()
         result = {one.result(timeout=5)[0], two.result(timeout=5)[0]}
     assert result == expected
+
 
 def test_simulator_http_reads_release_demo_lock_but_keep_delivery_row(database):
     import httpx
@@ -105,22 +104,22 @@ def test_simulator_http_reads_release_demo_lock_but_keep_delivery_row(database):
     observed = []
 
     with TestClient(app) as service:
+
         def dispatch(request):
             with database.begin() as observer:
-                advisory_free = observer.scalar(
-                    text("select pg_try_advisory_xact_lock(:key)"), {"key": LOCK_ID}
-                )
+                advisory_free = observer.scalar(text("select pg_try_advisory_xact_lock(:key)"), {"key": LOCK_ID})
                 another_claim = process_one(observer, m.utcnow())
             observed.append((advisory_free, another_claim))
-            return service.request(request.method, str(request.url), content=request.content,
-                                   headers=request.headers)
+            return service.request(request.method, str(request.url), content=request.content, headers=request.headers)
 
-        job = reconcile_intake("baseline", simulator_url="http://testserver",
-                               http_transport=httpx.MockTransport(dispatch))
+        job = reconcile_intake(
+            "baseline", simulator_url="http://testserver", http_transport=httpx.MockTransport(dispatch)
+        )
         with database.begin() as db:
             assert process_one(db, m.utcnow(), apply=job) == (event_id, "processed")
     assert len(observed) >= 2
     assert all(item == (True, None) for item in observed)
+
 
 def test_concurrent_newer_snapshot_prevents_stale_incident(database):
     from datetime import timedelta
@@ -130,11 +129,12 @@ def test_concurrent_newer_snapshot_prevents_stale_incident(database):
     from app.simulator import app
     from fastapi.testclient import TestClient
 
-    event_id, = prepare(database, 1)
+    (event_id,) = prepare(database, 1)
     now = m.utcnow()
     completed_newer = False
 
     with TestClient(app) as service:
+
         def dispatch(request):
             nonlocal completed_newer
             if request.url.path.startswith("/one-c/") and not completed_newer:
@@ -144,11 +144,11 @@ def test_concurrent_newer_snapshot_prevents_stale_incident(database):
                     result = run_demo(other_worker, scenario="healthy", now=now + timedelta(seconds=1))
                 assert result["status"] == "HEALTHY"
                 completed_newer = True
-            return service.request(request.method, str(request.url), content=request.content,
-                                   headers=request.headers)
+            return service.request(request.method, str(request.url), content=request.content, headers=request.headers)
 
-        job = reconcile_intake("baseline", simulator_url="http://testserver",
-                               http_transport=httpx.MockTransport(dispatch))
+        job = reconcile_intake(
+            "baseline", simulator_url="http://testserver", http_transport=httpx.MockTransport(dispatch)
+        )
         with database.begin() as db:
             assert process_one(db, now, apply=job) == (event_id, "pending")
             assert db.get(m.IntakeDelivery, event_id).attempts == 0
@@ -157,6 +157,7 @@ def test_concurrent_newer_snapshot_prevents_stale_incident(database):
             runs = db.scalars(select(m.CheckRun)).all()
             assert [run.scenario for run in runs] == ["healthy"]
     assert completed_newer
+
 
 def test_batch_shares_http_snapshot_and_excludes_late_arrivals(database):
     import httpx
@@ -169,25 +170,26 @@ def test_batch_shares_http_snapshot_and_excludes_late_arrivals(database):
     late = None
 
     with TestClient(app) as service:
+
         def dispatch(request):
             nonlocal late
             calls.append(request.url.path)
             if late is None:
                 with database.begin() as other:
                     assert process_reconciliation_batch(other, m.utcnow(), "baseline") == []
-                    late, _ = accept_event(other, integration_id,
-                                           "arrived-during-read", {"entity_id": "5821"})
-            return service.request(request.method, str(request.url), content=request.content,
-                                   headers=request.headers)
+                    late, _ = accept_event(other, integration_id, "arrived-during-read", {"entity_id": "5821"})
+            return service.request(request.method, str(request.url), content=request.content, headers=request.headers)
 
         with database.begin() as db:
             integration_id = seed(db)[0].id
             results = process_reconciliation_batch(
-                db, m.utcnow(), "baseline", simulator_url="http://testserver",
+                db,
+                m.utcnow(),
+                "baseline",
+                simulator_url="http://testserver",
                 http_transport=httpx.MockTransport(dispatch),
             )
-        assert {event_id for event_id, state, reason in results
-                if state == "processed" and reason is None} == expected
+        assert {event_id for event_id, state, reason in results if state == "processed" and reason is None} == expected
         assert calls.count("/bitrix/rest/crm.item.list") == 2
         assert calls.count("/one-c/odata/Document_CustomerOrder") == 1
         with database.begin() as db:
@@ -207,26 +209,31 @@ def test_batch_rejects_all_rows_when_manual_reconciliation_supersedes_snapshot(d
     updated = False
 
     with TestClient(app) as service:
+
         def dispatch(request):
             nonlocal updated
             if not updated and request.url.path.startswith("/one-c/"):
                 with database() as other:
                     assert run_demo(other, scenario="healthy")["status"] == "HEALTHY"
                 updated = True
-            return service.request(request.method, str(request.url), content=request.content,
-                                   headers=request.headers)
+            return service.request(request.method, str(request.url), content=request.content, headers=request.headers)
 
         with database.begin() as db:
             results = process_reconciliation_batch(
-                db, m.utcnow(), "baseline", simulator_url="http://testserver",
+                db,
+                m.utcnow(),
+                "baseline",
+                simulator_url="http://testserver",
                 http_transport=httpx.MockTransport(dispatch),
             )
-            assert {event_id for event_id, state, reason in results
-                    if state == "pending" and reason == "stale"} == expected
+            assert {
+                event_id for event_id, state, reason in results if state == "pending" and reason == "stale"
+            } == expected
             assert db.scalars(select(m.IntakeReceipt)).all() == []
             assert db.scalars(select(m.Incident)).all() == []
             assert all(row.attempts == 0 for row in db.scalars(select(m.IntakeDelivery)))
     assert updated
+
 
 def test_batch_failure_uses_one_connector_retry_budget_for_the_shared_read(database):
     import httpx
@@ -241,11 +248,13 @@ def test_batch_failure_uses_one_connector_retry_budget_for_the_shared_read(datab
 
     with database.begin() as db:
         result = process_reconciliation_batch(
-            db, m.utcnow(), "baseline", simulator_url="http://testserver",
+            db,
+            m.utcnow(),
+            "baseline",
+            simulator_url="http://testserver",
             http_transport=httpx.MockTransport(unavailable),
         )
-        assert {event_id for event_id, state, reason in result
-                if state == "pending" and reason == "retry"} == expected
+        assert {event_id for event_id, state, reason in result if state == "pending" and reason == "retry"} == expected
         assert all(row.attempts == 0 for row in db.scalars(select(m.IntakeDelivery)))
         assert db.scalars(select(m.IntakeReceipt)).all() == []
     assert attempts == ["/bitrix/rest/crm.item.list"] * 3

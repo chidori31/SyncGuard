@@ -14,9 +14,13 @@ class Base(DeclarativeBase):
 
 def build_engine(config, **options):
     return create_engine(
-        config.database_url.get_secret_value(), pool_pre_ping=True, hide_parameters=True,
-        pool_size=config.db_pool_size, max_overflow=config.db_max_overflow,
-        pool_timeout=config.db_pool_timeout, **options,
+        config.database_url.get_secret_value(),
+        pool_pre_ping=True,
+        hide_parameters=True,
+        pool_size=config.db_pool_size,
+        max_overflow=config.db_max_overflow,
+        pool_timeout=config.db_pool_timeout,
+        **options,
     )
 
 
@@ -26,9 +30,13 @@ def build_async_engine(config):
     timeout = float(url.query.get("connect_timeout", 5))
     dsn = url.difference_update_query(["connect_timeout"]).set(drivername="postgresql")
     return create_async_engine(
-        "postgresql+asyncpg://", hide_parameters=True, pool_pre_ping=True,
+        "postgresql+asyncpg://",
+        hide_parameters=True,
+        pool_pre_ping=True,
         connect_args={"dsn": dsn.render_as_string(hide_password=False), "timeout": timeout},
-        pool_size=config.db_async_pool_size, max_overflow=0, pool_timeout=config.db_pool_timeout,
+        pool_size=config.db_async_pool_size,
+        max_overflow=0,
+        pool_timeout=config.db_pool_timeout,
     )
 
 

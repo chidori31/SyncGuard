@@ -25,7 +25,8 @@ def queue_health(db, integration_id, now):
     event, delivery = m.IntakeEvent, m.IntakeDelivery
     pending, known, oldest = db.execute(
         select(func.count(), func.count(event.accepted_at), func.min(event.accepted_at))
-        .select_from(event).join(delivery, delivery.event_id == event.id)
+        .select_from(event)
+        .join(delivery, delivery.event_id == event.id)
         .where(event.integration_id == integration_id, delivery.state == "pending")
     ).one()
     return {
@@ -74,32 +75,43 @@ def accept_event(db, integration_id, key, payload, *, accepted_at=None):
         .returning(m.IntakeEvent.id)
     )
     if event_id is not None:
-        db.add(m.IntakeDelivery(event_id=event_id, state="pending", attempts=0,
-                                available_at=m.utcnow()))
+        db.add(m.IntakeDelivery(event_id=event_id, state="pending", attempts=0, available_at=m.utcnow()))
         db.add(m.IntakeWakeup(event_id=event_id))
         return event_id, True
-    existing = db.scalar(select(m.IntakeEvent).where(
-        m.IntakeEvent.integration_id == integration_id, m.IntakeEvent.event_key == key,
-    ))
+    existing = db.scalar(
+        select(m.IntakeEvent).where(
+            m.IntakeEvent.integration_id == integration_id,
+            m.IntakeEvent.event_key == key,
+        )
+    )
     if existing.payload != payload:
         raise EventConflict
     return existing.id, False
 
 
 def record_receipt(db, event_id, now):
-    db.execute(insert(m.IntakeReceipt).values(
-        event_id=event_id, applied_at=now,
-    ).on_conflict_do_nothing(index_elements=["event_id"]))
+    db.execute(
+        insert(m.IntakeReceipt)
+        .values(
+            event_id=event_id,
+            applied_at=now,
+        )
+        .on_conflict_do_nothing(index_elements=["event_id"])
+    )
 
 
 def claim_ready(db, now, *, integration_id=None, limit=1):
     query = select(m.IntakeDelivery).where(
-        m.IntakeDelivery.state == "pending", m.IntakeDelivery.available_at <= now,
+        m.IntakeDelivery.state == "pending",
+        m.IntakeDelivery.available_at <= now,
     )
     if integration_id is not None:
         query = query.join(m.IntakeEvent).where(m.IntakeEvent.integration_id == integration_id)
-    return db.scalars(query.order_by(m.IntakeDelivery.available_at, m.IntakeDelivery.event_id)
-        .with_for_update(of=m.IntakeDelivery, skip_locked=True).limit(limit)).all()
+    return db.scalars(
+        query.order_by(m.IntakeDelivery.available_at, m.IntakeDelivery.event_id)
+        .with_for_update(of=m.IntakeDelivery, skip_locked=True)
+        .limit(limit)
+    ).all()
 
 
 def process_one(db, now, apply=record_receipt):
@@ -112,7 +124,7 @@ def process_one(db, now, apply=record_receipt):
 
 def retry_delay(event_id, attempt):
     """Spread simultaneous failures over the final quarter of each retry window."""
-    ceiling_ms = 1000 * (2 ** attempt)
+    ceiling_ms = 1000 * (2**attempt)
     window = ceiling_ms // 4
     jitter = crc32(f"{event_id}:{attempt}".encode()) % (window + 1)
     return timedelta(milliseconds=ceiling_ms - jitter)
@@ -135,6 +147,7 @@ def process_claimed(db, row, now, apply):
     else:
         row.state = "processed"
     return row.event_id, row.state, reason
+
 
 def replay_dead(db, event_id, now):
     """Reset only the requested failed delivery, preserving the original event."""

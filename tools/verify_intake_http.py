@@ -59,9 +59,12 @@ def main():
     db = create_engine(root, hide_parameters=True)
     with db.begin() as conn:
         conn.execute(text(f'CREATE SCHEMA "{schema}"'))
-    env = dict(os.environ, DATABASE_URL=root.update_query_dict(
-        {"options": f"-csearch_path={schema}"}
-    ).render_as_string(hide_password=False))
+    env = dict(
+        os.environ,
+        DATABASE_URL=root.update_query_dict({"options": f"-csearch_path={schema}"}).render_as_string(
+            hide_password=False
+        ),
+    )
     try:
         with ExitStack() as stack, httpx.Client(timeout=5, trust_env=False) as http:
             relay = None
@@ -74,9 +77,13 @@ def main():
                 with socket.socket() as sock:
                     sock.bind(("127.0.0.1", 0))
                     port = sock.getsockname()[1]
-                proc = subprocess.Popen([sys.executable, "-m", "uvicorn", module, "--port", str(port),
-                                         "--no-access-log"], env=env, cwd=backend,
-                                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                proc = subprocess.Popen(
+                    [sys.executable, "-m", "uvicorn", module, "--port", str(port), "--no-access-log"],
+                    env=env,
+                    cwd=backend,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
 
                 stack.callback(terminate, proc)
                 url = f"http://127.0.0.1:{port}"
@@ -88,7 +95,7 @@ def main():
                             return url
                     except httpx.TransportError:
                         pass
-                    time.sleep(.15)
+                    time.sleep(0.15)
                 raise RuntimeError("Readiness timeout")
 
             def worker(scenario):
@@ -97,30 +104,40 @@ def main():
                         if relay.poll() is not None:
                             raise RuntimeError("The outbox relay exited")
                         with db.connect() as conn:
-                            pending = conn.scalar(text(
-                                f'SELECT EXISTS (SELECT 1 FROM "{schema}".intake_wakeups WHERE published_at IS NULL)'
-                            ))
+                            pending = conn.scalar(
+                                text(
+                                    f'SELECT EXISTS (SELECT 1 FROM "{schema}".intake_wakeups WHERE published_at IS NULL)'
+                                )
+                            )
                         if not pending:
                             break
-                        time.sleep(.15)
+                        time.sleep(0.15)
                     else:
                         raise RuntimeError("The relay did not publish the wake-ups")
-                    subprocess.run([sys.executable, "-m", "app.broker_worker", "work", "--scenario", scenario],
-                                   env=env, cwd=backend, check=True)
+                    subprocess.run(
+                        [sys.executable, "-m", "app.broker_worker", "work", "--scenario", scenario],
+                        env=env,
+                        cwd=backend,
+                        check=True,
+                    )
                     return
                 if env.get("RABBITMQ_URL"):
                     for command in (["publish"], ["work", "--scenario", scenario]):
-                        subprocess.run([sys.executable, "-m", "app.broker_worker", *command],
-                                       env=env, cwd=backend, check=True)
+                        subprocess.run(
+                            [sys.executable, "-m", "app.broker_worker", *command], env=env, cwd=backend, check=True
+                        )
                     return
-                subprocess.run([sys.executable, "-m", "app.intake_worker", "--reconcile-demo", scenario],
-                               env=env, cwd=backend, check=True)
+                subprocess.run(
+                    [sys.executable, "-m", "app.intake_worker", "--reconcile-demo", scenario],
+                    env=env,
+                    cwd=backend,
+                    check=True,
+                )
 
             env["SIMULATOR_URL"] = serve("app.simulator:app")
             api = serve("app.main:app")
             assert http.get(api + "/ready").status_code == 503
-            subprocess.run([sys.executable, "-m", "alembic", "upgrade", "head"],
-                           env=env, cwd=backend, check=True)
+            subprocess.run([sys.executable, "-m", "alembic", "upgrade", "head"], env=env, cwd=backend, check=True)
             if run_relay:
                 relay = subprocess.Popen([sys.executable, "-m", "app.broker_worker", "relay"], env=env, cwd=backend)
                 stack.callback(terminate, relay)
@@ -128,10 +145,16 @@ def main():
             setup = http.post(api + "/api/demo/run", json={"scenario": "healthy", "transport": "http"})
             setup.raise_for_status()
             path = api + f"/api/v1/integrations/{setup.json()['integration_id']}/events"
-            data = {"event_key": "smoke-v1", "entity_id": "5821",
-                    "occurred_at": "2026-01-01T10:00:00Z", "amount": "184000", "currency": "RUB"}
+            data = {
+                "event_key": "smoke-v1",
+                "entity_id": "5821",
+                "occurred_at": "2026-01-01T10:00:00Z",
+                "amount": "184000",
+                "currency": "RUB",
+            }
             if vus := os.getenv("SYNCGUARD_LOAD_VUS"):
                 from load_intake import measure
+
                 if root.host != "127.0.0.1" or root.port != 55432:
                     raise ValueError("Use local test database")
                 return measure(path, db, schema, backend, env, int(vus))
@@ -147,8 +170,9 @@ def main():
                     assert http.get(api + "/ready").status_code == 503
                     assert http.get(path).status_code == 503
                 finally:
-                    subprocess.run([*compose, "up", "-d", "--wait", "postgres"],
-                                   cwd=backend.parent, check=True, timeout=60)
+                    subprocess.run(
+                        [*compose, "up", "-d", "--wait", "postgres"], cwd=backend.parent, check=True, timeout=60
+                    )
                 db.dispose()
                 assert http.get(api + "/ready").status_code == 200
                 after_restart = http.post(path, json=data)
@@ -172,18 +196,20 @@ def main():
             time.sleep(2.1)
             worker("baseline")
             assert [x["state"] for x in http.get(path).json()["items"]] == ["processed"]
-            incident = next(row for row in http.get(api + "/api/incidents").json()
-                            if row["source_external_id"] == "5821")
+            incident = next(
+                row for row in http.get(api + "/api/incidents").json() if row["source_external_id"] == "5821"
+            )
             assert incident["status"] == "OPEN"
             recovered = time.perf_counter()
-            print(f"CRM outage start to OPEN: {recovered - outage_started:.3f}s, "
-                  f"pending to OPEN including backoff: {recovered - retry_started:.3f}s")
+            print(
+                f"CRM outage start to OPEN: {recovered - outage_started:.3f}s, "
+                f"pending to OPEN including backoff: {recovered - retry_started:.3f}s"
+            )
             assert http.post(path, json=data | {"event_key": "smoke-recovery"}).status_code == 201
             worker("healthy")
             assert http.get(api + f"/api/incidents/{incident['id']}").json()["status"] == "RESOLVED"
             queue = "RabbitMQ with PostgreSQL" if env.get("RABBITMQ_URL") else "PostgreSQL"
-            print(f"Real HTTP via {queue}: readiness 503 then 200; event 201/replay 200; "
-                  "incident OPEN then RESOLVED")
+            print(f"Real HTTP via {queue}: readiness 503 then 200; event 201/replay 200; incident OPEN then RESOLVED")
     finally:
         with db.begin() as conn:
             conn.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))

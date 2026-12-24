@@ -38,12 +38,15 @@ def main():
                 event_id text PRIMARY KEY, state text, available_at timestamptz
             )
         """)
-        cursor.execute("""
+        cursor.execute(
+            """
             INSERT INTO intake_bench
             SELECT n::text, CASE WHEN n %% 100 = 0 THEN 'pending' ELSE 'processed' END,
                    CURRENT_TIMESTAMP - n * INTERVAL '1 second'
             FROM generate_series(1, %s) AS n
-        """, (args.rows,))
+        """,
+            (args.rows,),
+        )
         cursor.execute("ANALYZE intake_bench")
         before = plans(cursor)
         cursor.execute("""
@@ -56,8 +59,7 @@ def main():
     report["before"] = before
     report["after"] = after
     report["median_ms"] = {
-        label: median(run["Execution Time"] for run in runs)
-        for label, runs in (("before", before), ("after", after))
+        label: median(run["Execution Time"] for run in runs) for label, runs in (("before", before), ("after", after))
     }
     print(json.dumps(report, indent=2))
 

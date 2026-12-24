@@ -22,6 +22,7 @@ def test_openapi_and_health_shape():
         assert response.status_code in (200, 503)
         assert "database" in response.json()
 
+
 def test_readiness_distinguishes_empty_schema_from_unreachable_server(database, monkeypatch):
     from app import main
     from sqlalchemy import text
@@ -59,8 +60,12 @@ def test_pool_saturation_and_recovery(database, monkeypatch):
     source = database.kw["bind"]
     with source.connect() as conn:
         schema = conn.scalar(text("select current_schema()"))
-    config = Settings(database_url=source.url.render_as_string(hide_password=False),
-                      db_pool_size=1, db_max_overflow=0, db_pool_timeout=0.1)
+    config = Settings(
+        database_url=source.url.render_as_string(hide_password=False),
+        db_pool_size=1,
+        db_max_overflow=0,
+        db_pool_timeout=0.1,
+    )
     pool = db.build_engine(config, connect_args={"options": f"-csearch_path={schema}"})
     monkeypatch.setattr(db, "SessionLocal", sessionmaker(pool))
     try:

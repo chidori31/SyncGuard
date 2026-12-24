@@ -12,19 +12,38 @@ def measure(path, db, schema, backend, env, vus):
     script = Path(__file__).with_name("intake.js")
     url = path.replace("127.0.0.1", "host.docker.internal")
     psutil.cpu_percent()
-    proc = subprocess.Popen([
-        "docker", "run", "--rm", "-v", f"{script}:/test.js:ro", "-e", f"URL={url}",
-        "grafana/k6:latest", "run", "-q", "--vus", str(vus), "--iterations", "200", "/test.js"
-    ], stdout=subprocess.PIPE, text=True)
+    proc = subprocess.Popen(
+        [
+            "docker",
+            "run",
+            "--rm",
+            "-v",
+            f"{script}:/test.js:ro",
+            "-e",
+            f"URL={url}",
+            "grafana/k6:latest",
+            "run",
+            "-q",
+            "--vus",
+            str(vus),
+            "--iterations",
+            "200",
+            "/test.js",
+        ],
+        stdout=subprocess.PIPE,
+        text=True,
+    )
 
     def sample():
-        cpu = psutil.cpu_percent(.25)
+        cpu = psutil.cpu_percent(0.25)
         with db.connect() as conn:
-            sessions, pending = conn.execute(text(
-                "SELECT (SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() "
-                "AND pid <> pg_backend_pid()), "
-                f'(SELECT count(*) FROM "{schema}".intake_deliveries WHERE state=\'pending\')'
-            )).one()
+            sessions, pending = conn.execute(
+                text(
+                    "SELECT (SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() "
+                    "AND pid <> pg_backend_pid()), "
+                    f"(SELECT count(*) FROM \"{schema}\".intake_deliveries WHERE state='pending')"
+                )
+            ).one()
         return [cpu, psutil.virtual_memory().used, sessions, pending]
 
     samples = []
@@ -60,8 +79,8 @@ while True:
                 worker.terminate()
     drain = time.perf_counter() - start
     with db.connect() as conn:
-        counts = dict(conn.execute(text(
-            f'SELECT state,count(*) FROM "{schema}".intake_deliveries GROUP BY state'
-        )).all())
+        counts = dict(
+            conn.execute(text(f'SELECT state,count(*) FROM "{schema}".intake_deliveries GROUP BY state')).all()
+        )
     assert counts == {"processed": 200}, counts
-    print(json.dumps(dict(vus=vus, drain_s=drain, eps=200/drain, counts=counts, intake=samples, drain=drain_samples)))
+    print(json.dumps(dict(vus=vus, drain_s=drain, eps=200 / drain, counts=counts, intake=samples, drain=drain_samples)))

@@ -16,7 +16,9 @@ def upgrade():
         sa.Column("published_at", sa.DateTime(timezone=True)),
     )
     op.create_index(
-        "ix_intake_wakeups_unsent", "intake_wakeups", ["event_id"],
+        "ix_intake_wakeups_unsent",
+        "intake_wakeups",
+        ["event_id"],
         postgresql_where=sa.text("published_at IS NULL"),
     )
 

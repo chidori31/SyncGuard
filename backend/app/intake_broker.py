@@ -30,18 +30,26 @@ def broker_channel(url, queue=QUEUE):
 
 
 def publish_one(db, channel, queue=QUEUE):
-    row = db.scalar(select(m.IntakeWakeup).where(m.IntakeWakeup.published_at.is_(None))
-                    .order_by(m.IntakeWakeup.event_id)
-                    .with_for_update(skip_locked=True).limit(1))
+    row = db.scalar(
+        select(m.IntakeWakeup)
+        .where(m.IntakeWakeup.published_at.is_(None))
+        .order_by(m.IntakeWakeup.event_id)
+        .with_for_update(skip_locked=True)
+        .limit(1)
+    )
     if row is None:
         return None
     # Caller supplies a confirm-enabled channel. A failed or unroutable publish
     # raises; a crash before DB commit can only cause a duplicate hint.
     channel.basic_publish(
-        exchange="", routing_key=queue, mandatory=True,
+        exchange="",
+        routing_key=queue,
+        mandatory=True,
         body=json.dumps({"event_id": row.event_id}).encode(),
         properties=pika.BasicProperties(
-            content_type="application/json", delivery_mode=2, message_id=row.event_id,
+            content_type="application/json",
+            delivery_mode=2,
+            message_id=row.event_id,
         ),
     )
     row.published_at = m.utcnow()

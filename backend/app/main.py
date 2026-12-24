@@ -36,7 +36,8 @@ async def correlate_request(request: Request, call_next):
         response = await call_next(request)
     except PoolTimeout:
         response = JSONResponse(
-            status_code=503, content={"detail": "Database capacity temporarily exhausted"},
+            status_code=503,
+            content={"detail": "Database capacity temporarily exhausted"},
             headers={"Retry-After": "1"},
         )
     except OperationalError:
@@ -66,12 +67,14 @@ def health():
 def readiness():
     try:
         with engine.connect() as connection:
-            connection.execute(text("""
+            connection.execute(
+                text("""
                 SELECT i.id, i.intake_retry_after, i.intake_failures, d.event_id, r.run_id, e.accepted_at
                 FROM integrations AS i, intake_deliveries AS d, intake_wakeups AS w, intake_events AS e,
                      (SELECT id AS run_id FROM check_runs) AS r
                 LIMIT 0
-            """))
+            """)
+            )
         return {"status": "ready"}
     except SQLAlchemyError:
         return JSONResponse(status_code=503, content={"status": "not_ready"})
@@ -82,6 +85,7 @@ async def api_error(request, exc):
     request_id = request.state.request_id
     event("api_error", method=request.method, request_id=request_id)
     return JSONResponse(
-        status_code=500, content={"detail": "Internal service error"},
+        status_code=500,
+        content={"detail": "Internal service error"},
         headers={"X-Request-ID": request_id},
     )

@@ -1,4 +1,5 @@
 """Contention lab. Hold an idle transaction for 100 ms without touching any tables."""
+
 import json
 import os
 import sys
@@ -15,8 +16,11 @@ def measure(size):
     from app.core import Settings
     from app.db import build_engine
 
-    pool = build_engine(Settings(database_url=os.environ["TEST_DATABASE_URL"], db_pool_size=size,
-                                 db_max_overflow=0, db_pool_timeout=0.25))
+    pool = build_engine(
+        Settings(
+            database_url=os.environ["TEST_DATABASE_URL"], db_pool_size=size, db_max_overflow=0, db_pool_timeout=0.25
+        )
+    )
     barrier = Barrier(12, timeout=10)
 
     def request(_):
@@ -43,8 +47,13 @@ def measure(size):
         with pool.connect() as conn:
             assert conn.scalar(text("SELECT 1")) == 1
         assert pool.pool.checkedout() == 0
-        return {"size": size, "completed": len(waits), "timeouts": results.count(None),
-                "max_success_wait_ms": round(max(waits) * 1000, 2), "recovered": True}
+        return {
+            "size": size,
+            "completed": len(waits),
+            "timeouts": results.count(None),
+            "max_success_wait_ms": round(max(waits) * 1000, 2),
+            "recovered": True,
+        }
     finally:
         pool.dispose()
 

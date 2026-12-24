@@ -88,10 +88,16 @@ def test_event_reconciles_only_after_snapshots_are_complete(database, failure):
     app.dependency_overrides[get_session] = sessions
     try:
         with TestClient(app) as client:
-            response = client.post(f"/api/integrations/{integration_id}/events", json={
-                "event_key": "sync-5821", "entity_id": "5821",
-                "occurred_at": "2026-01-01T10:00:00Z", "amount": "184000", "currency": "RUB",
-            })
+            response = client.post(
+                f"/api/integrations/{integration_id}/events",
+                json={
+                    "event_key": "sync-5821",
+                    "entity_id": "5821",
+                    "occurred_at": "2026-01-01T10:00:00Z",
+                    "amount": "184000",
+                    "currency": "RUB",
+                },
+            )
             assert response.status_code == 201
             event_id = response.json()["event_id"]
     finally:
@@ -100,6 +106,7 @@ def test_event_reconciles_only_after_snapshots_are_complete(database, failure):
     crm_calls = []
     healthy = False
     with TestClient(simulator) as service:
+
         def dispatch(request):
             if request.url.path.startswith("/bitrix"):
                 crm_calls.append(request.url.path)
@@ -109,8 +116,7 @@ def test_event_reconciles_only_after_snapshots_are_complete(database, failure):
                     if failure == "malformed":
                         return httpx.Response(200, content=b"{invalid-json")
                     return httpx.Response(failure, json={"error": "simulated"})
-            return service.request(request.method, str(request.url), content=request.content,
-                                   headers=request.headers)
+            return service.request(request.method, str(request.url), content=request.content, headers=request.headers)
 
         transport = httpx.MockTransport(dispatch)
         now = m.utcnow()
@@ -127,9 +133,9 @@ def test_event_reconciles_only_after_snapshots_are_complete(database, failure):
         with database.begin() as db:
             job = reconcile_intake("baseline", simulator_url="http://testserver", http_transport=transport)
             assert process_one(db, now + timedelta(seconds=2), apply=job) == (event_id, "processed")
-            incident, = db.scalars(select(m.Incident)).all()
+            (incident,) = db.scalars(select(m.Incident)).all()
             assert (incident.type, incident.source_external_id) == ("missing_target", "5821")
-            observation, = db.scalars(select(m.Observation)).all()
+            (observation,) = db.scalars(select(m.Observation)).all()
             assert observation.data["intake_event_id"] == event_id
             assert db.get(m.IntakeReceipt, event_id) is not None
         with database.begin() as db:
@@ -138,10 +144,9 @@ def test_event_reconciles_only_after_snapshots_are_complete(database, failure):
 
 def simulator_job(service, scenario):
     def dispatch(request):
-        return service.request(request.method, str(request.url), content=request.content,
-                               headers=request.headers)
-    return reconcile_intake(scenario, simulator_url="http://testserver",
-                            http_transport=httpx.MockTransport(dispatch))
+        return service.request(request.method, str(request.url), content=request.content, headers=request.headers)
+
+    return reconcile_intake(scenario, simulator_url="http://testserver", http_transport=httpx.MockTransport(dispatch))
 
 
 def test_pending_event_waits_for_deadline_without_consuming_retries(database):
@@ -170,13 +175,19 @@ def test_late_event_uses_current_snapshot_not_its_historical_amount(database):
     with TestClient(simulator) as service:
         with database.begin() as db:
             assert process_one(db, m.utcnow(), apply=simulator_job(service, "baseline"))
-            late, _ = accept_event(db, integration_id, "late", {
-                "entity_id": "5821", "amount": "1.00",
-                "occurred_at": (now - timedelta(days=30)).isoformat(),
-            })
+            late, _ = accept_event(
+                db,
+                integration_id,
+                "late",
+                {
+                    "entity_id": "5821",
+                    "amount": "1.00",
+                    "occurred_at": (now - timedelta(days=30)).isoformat(),
+                },
+            )
         with database.begin() as db:
             assert process_one(db, m.utcnow(), apply=simulator_job(service, "healthy")) == (late, "processed")
-            incident, = db.scalars(select(m.Incident)).all()
+            (incident,) = db.scalars(select(m.Incident)).all()
             assert incident.status == "RESOLVED"
             observations = db.scalars(select(m.Observation)).all()
             assert {row.outcome for row in observations} == {"missing_target", "healthy_match"}
@@ -232,8 +243,13 @@ with Session(engine) as db, db.begin(), TestClient(app) as service:
 crash(80)
 """
     barrier = tmp_path / "ready"
-    env = {**os.environ, "INTAKE_TEST_SCHEMA": schema, "INTAKE_TEST_EVENT": event_id,
-           "INTAKE_TEST_AFTER_COMMIT": str(int(after_commit)), "KILL_BARRIER": str(barrier) if external else ""}
+    env = {
+        **os.environ,
+        "INTAKE_TEST_SCHEMA": schema,
+        "INTAKE_TEST_EVENT": event_id,
+        "INTAKE_TEST_AFTER_COMMIT": str(int(after_commit)),
+        "KILL_BARRIER": str(barrier) if external else "",
+    }
     with subprocess.Popen([sys.executable, "-c", script], env=env, cwd=Path(__file__).resolve().parents[1]) as proc:
         try:
             if external:
@@ -282,6 +298,7 @@ crash(80)
         assert len(db.scalars(select(m.Incident)).all()) == 1
         assert process_one(db, m.utcnow()) is None
 
+
 def test_100_http_replays_create_one_delivery_and_recovery_resolves_one_incident(database):
     from concurrent.futures import ThreadPoolExecutor
 
@@ -295,14 +312,19 @@ def test_100_http_replays_create_one_delivery_and_recovery_resolves_one_incident
         with database() as db:
             yield db
 
-    payload = {"event_key": "many-replays", "entity_id": "5821",
-               "occurred_at": "2026-01-01T10:00:00Z", "amount": "184000", "currency": "RUB"}
+    payload = {
+        "event_key": "many-replays",
+        "entity_id": "5821",
+        "occurred_at": "2026-01-01T10:00:00Z",
+        "amount": "184000",
+        "currency": "RUB",
+    }
     app.dependency_overrides[get_session] = sessions
     try:
         with TestClient(app) as client, ThreadPoolExecutor(max_workers=8) as pool:
             responses = list(pool.map(lambda _: client.post(path, json=payload), range(100)))
             assert sorted(res.status_code for res in responses) == [200] * 99 + [201]
-            event_id, = {response.json()["event_id"] for response in responses}
+            (event_id,) = {response.json()["event_id"] for response in responses}
             conflict = client.post(path, json={**payload, "amount": "1.00"})
             assert conflict.status_code == 409
     finally:
@@ -313,31 +335,38 @@ def test_100_http_replays_create_one_delivery_and_recovery_resolves_one_incident
         assert len(db.scalars(select(m.IntakeDelivery)).all()) == 1
 
     with TestClient(simulator) as service:
+
         def dispatch(request):
-            return service.request(request.method, str(request.url), content=request.content,
-                                   headers=request.headers)
+            return service.request(request.method, str(request.url), content=request.content, headers=request.headers)
 
         transport = httpx.MockTransport(dispatch)
         with database.begin() as db:
-            assert process_reconciliation_batch(db, m.utcnow(), "outage",
-                                                simulator_url="http://testserver", http_transport=transport
-                                                ) == [(event_id, "pending", "retry")]
+            assert process_reconciliation_batch(
+                db, m.utcnow(), "outage", simulator_url="http://testserver", http_transport=transport
+            ) == [(event_id, "pending", "retry")]
             assert not db.scalars(select(m.Incident)).all()
         with database.begin() as db:
-            assert process_reconciliation_batch(db, m.utcnow() + timedelta(seconds=2), "baseline",
-                                                simulator_url="http://testserver", http_transport=transport
-                                                ) == [(event_id, "processed", None)]
-            incident, = db.scalars(select(m.Incident)).all()
+            assert process_reconciliation_batch(
+                db,
+                m.utcnow() + timedelta(seconds=2),
+                "baseline",
+                simulator_url="http://testserver",
+                http_transport=transport,
+            ) == [(event_id, "processed", None)]
+            (incident,) = db.scalars(select(m.Incident)).all()
             assert incident.status == "OPEN"
             incident_id = incident.id
             from app.intake import accept_event
 
-            recovery_id, _ = accept_event(db, incident.integration_id, "recovery-notice",
-                                          {"entity_id": "5821"})
+            recovery_id, _ = accept_event(db, incident.integration_id, "recovery-notice", {"entity_id": "5821"})
         with database.begin() as db:
-            assert process_reconciliation_batch(db, m.utcnow() + timedelta(seconds=3), "healthy",
-                                                simulator_url="http://testserver", http_transport=transport
-                                                ) == [(recovery_id, "processed", None)]
-            incident, = db.scalars(select(m.Incident)).all()
+            assert process_reconciliation_batch(
+                db,
+                m.utcnow() + timedelta(seconds=3),
+                "healthy",
+                simulator_url="http://testserver",
+                http_transport=transport,
+            ) == [(recovery_id, "processed", None)]
+            (incident,) = db.scalars(select(m.Incident)).all()
             assert (incident.id, incident.status) == (incident_id, "RESOLVED")
             assert set(db.scalars(select(m.IntakeReceipt.event_id))) == {event_id, recovery_id}

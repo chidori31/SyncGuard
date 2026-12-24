@@ -22,8 +22,9 @@ def measure(args, sessions, integration_id, simulator, stats):
 
     def sample():
         with sessions.begin() as db:
-            samples.append(dict(elapsed_s=round(perf_counter() - started, 3),
-                                **queue_health(db, integration_id, m.utcnow())))
+            samples.append(
+                dict(elapsed_s=round(perf_counter() - started, 3), **queue_health(db, integration_id, m.utcnow()))
+            )
 
     def worker():
         while not stop.is_set():

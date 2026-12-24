@@ -1,4 +1,5 @@
 """Support per-integration rolling acceptance windows."""
+
 from alembic import op
 
 revision = "07ab3e13097e"

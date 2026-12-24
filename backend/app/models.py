@@ -202,6 +202,7 @@ class CheckRun(Base):
         CheckConstraint("transport IN ('memory','http')"),
     )
 
+
 class IntakeEvent(Base):
     __tablename__ = "intake_events"
     accepted_at = Column(DateTime(timezone=True), nullable=True)
@@ -222,8 +223,7 @@ class IntakeDelivery(Base):
     attempts = Column(Integer, nullable=False)
     available_at = Column(DateTime(timezone=True), nullable=False)
     __table_args__ = (
-        Index("ix_intake_deliveries_pending", available_at, event_id,
-              postgresql_where=(state == "pending")),
+        Index("ix_intake_deliveries_pending", available_at, event_id, postgresql_where=(state == "pending")),
     )
 
 
@@ -232,10 +232,9 @@ class IntakeReceipt(Base):
     event_id = Column(ForeignKey("intake_events.id"), primary_key=True)
     applied_at = Column(DateTime(timezone=True), nullable=False)
 
+
 class IntakeWakeup(Base):
     __tablename__ = "intake_wakeups"
     event_id = Column(ForeignKey("intake_events.id", ondelete="CASCADE"), primary_key=True)
     published_at = Column(DateTime(timezone=True), nullable=True)
-    __table_args__ = (
-        Index("ix_intake_wakeups_unsent", event_id, postgresql_where=published_at.is_(None)),
-    )
+    __table_args__ = (Index("ix_intake_wakeups_unsent", event_id, postgresql_where=published_at.is_(None)),)

@@ -29,8 +29,11 @@ def run_relay(url):
                     else:
                         channel.connection.process_data_events()
         except (AMQPError, OperationalError) as exc:
-            event("intake_relay_retry", dependency="postgresql" if isinstance(exc, OperationalError) else "rabbitmq",
-                  delay_seconds=delay)
+            event(
+                "intake_relay_retry",
+                dependency="postgresql" if isinstance(exc, OperationalError) else "rabbitmq",
+                delay_seconds=delay,
+            )
             sleep(delay)
             delay = min(delay * 2, 30)
 

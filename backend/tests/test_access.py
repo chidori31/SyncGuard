@@ -29,11 +29,21 @@ def test_tenant_scope_and_roles_across_both_intake_routes(database, monkeypatch)
         db.flush()
         db.add(m.Connector(id=connector_id, organization_id=org_id, name="Synthetic", type="test"))
         db.flush()
-        db.add(m.Integration(id=integration_id, organization_id=org_id, name="Second integration",
-                             source_connector_id=connector_id, target_connector_id=connector_id))
+        db.add(
+            m.Integration(
+                id=integration_id,
+                organization_id=org_id,
+                name="Second integration",
+                source_connector_id=connector_id,
+                target_connector_id=connector_id,
+            )
+        )
         credentials = []
-        for letter, org, role in (("a", svc.ORG_ID, "operator"), ("b", svc.ORG_ID, "viewer"),
-                                  ("c", org_id, "operator")):
+        for letter, org, role in (
+            ("a", svc.ORG_ID, "operator"),
+            ("b", svc.ORG_ID, "viewer"),
+            ("c", org_id, "operator"),
+        ):
             user_id = uuid4()
             db.add(m.User(id=str(user_id), organization_id=org, email=f"{letter}@example.test"))
             credentials.append({"token": letter * 40, "user_id": user_id, "role": role})
@@ -49,8 +59,13 @@ def test_tenant_scope_and_roles_across_both_intake_routes(database, monkeypatch)
     operator, viewer, other, removed = (
         {"Authorization": "Bearer " + credential["token"]} for credential in credentials
     )
-    intake = {"event_key": "test-key", "entity_id": "5821", "occurred_at": "2026-01-01T10:00:00Z",
-              "amount": "184000", "currency": "RUB"}
+    intake = {
+        "event_key": "test-key",
+        "entity_id": "5821",
+        "occurred_at": "2026-01-01T10:00:00Z",
+        "amount": "184000",
+        "currency": "RUB",
+    }
     with TestClient(app) as client:
         for headers in ({}, {"Authorization": "Bearer invalid"}, removed):
             assert client.get("/api/session", headers=headers).status_code == 401
@@ -59,17 +74,21 @@ def test_tenant_scope_and_roles_across_both_intake_routes(database, monkeypatch)
             assert denied.headers["WWW-Authenticate"] == "Bearer"
 
         assert client.get("/api/session", headers=other).json() == {
-            "organization": "Second test organization", "role": "operator", "demo": False,
+            "organization": "Second test organization",
+            "role": "operator",
+            "demo": False,
         }
         assert client.get("/api/session", headers=viewer).json()["role"] == "viewer"
         assert [row["id"] for row in client.get("/api/integrations", headers=other).json()] == [integration_id]
         assert client.get("/api/dashboard", headers=other).json()["open_incidents"] == 0
         assert client.get("/api/incidents", headers=other).json() == []
         assert client.get("/api/rules", headers=other).json() == []
-        for path in (f"/api/integrations/{svc.INTEGRATION_ID}",
-                     f"/api/integrations/{svc.INTEGRATION_ID}/checks",
-                     f"/api/v1/integrations/{svc.INTEGRATION_ID}/events",
-                     f"/api/incidents/{demo_incident}"):
+        for path in (
+            f"/api/integrations/{svc.INTEGRATION_ID}",
+            f"/api/integrations/{svc.INTEGRATION_ID}/checks",
+            f"/api/v1/integrations/{svc.INTEGRATION_ID}/events",
+            f"/api/incidents/{demo_incident}",
+        ):
             assert client.get(path, headers=other | {"X-Organization-ID": svc.ORG_ID}).status_code == 404
 
         for prefix in ("/api", "/api/v1"):

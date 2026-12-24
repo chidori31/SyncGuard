@@ -85,8 +85,7 @@ def test_real_broker_replay_after_publish_and_consumer_ack_loss(database):
                 def basic_ack(self, delivery_tag):
                     return channel.basic_ack(delivery_tag)
 
-            assert receive_one(RecordRedelivery(), database, "baseline",
-                               queue=queue, run_batch=run_receipt) == []
+            assert receive_one(RecordRedelivery(), database, "baseline", queue=queue, run_batch=run_receipt) == []
             assert observed == [True]
             assert receive_one(channel, database, "baseline", queue=queue, run_batch=run_receipt) == []
             assert receive_one(channel, database, "baseline", queue=queue, run_batch=run_receipt) is None
@@ -97,8 +96,8 @@ def test_real_broker_replay_after_publish_and_consumer_ack_loss(database):
         with broker_channel(url, queue) as channel:
             channel.queue_delete(queue)
 
-@pytest.mark.skipif(os.getenv("RUN_RABBITMQ_RESTART") != "1",
-                    reason="requires the isolated Compose broker")
+
+@pytest.mark.skipif(os.getenv("RUN_RABBITMQ_RESTART") != "1", reason="requires the isolated Compose broker")
 def test_confirmed_message_survives_restart_and_receipt_is_not_reapplied(database):
     import subprocess
     from pathlib import Path

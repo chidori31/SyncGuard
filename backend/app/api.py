@@ -20,9 +20,11 @@ intake_v1 = APIRouter(prefix="/api/v1", tags=["intake"])
 
 
 def tenant_integration(db: Session, integration_id: str, organization_id: str):
-    row = db.scalar(select(m.Integration).where(
-        m.Integration.id == integration_id, m.Integration.organization_id == organization_id
-    ))
+    row = db.scalar(
+        select(m.Integration).where(
+            m.Integration.id == integration_id, m.Integration.organization_id == organization_id
+        )
+    )
     if row is None:
         raise HTTPException(404, "Integration not found")
     return row
@@ -74,9 +76,11 @@ def integrations(db: DB, principal: Identity):
     if not rows:
         return []
     grouped = {}
-    for incident in db.scalars(select(m.Incident).where(
-        m.Incident.organization_id == principal.organization_id, m.Incident.status.in_(svc.ACTIVE)
-    )):
+    for incident in db.scalars(
+        select(m.Incident).where(
+            m.Incident.organization_id == principal.organization_id, m.Incident.status.in_(svc.ACTIVE)
+        )
+    ):
         grouped.setdefault(incident.integration_id, []).append(incident)
     return [svc.integration_summary(row, grouped.get(row.id, [])) for row in rows]
 
@@ -105,9 +109,9 @@ def incidents(
 
 @router.get("/incidents/{incident_id}")
 def incident(incident_id: str, db: DB, principal: Identity):
-    row = db.scalar(select(m.Incident).where(
-        m.Incident.id == incident_id, m.Incident.organization_id == principal.organization_id
-    ))
+    row = db.scalar(
+        select(m.Incident).where(m.Incident.id == incident_id, m.Incident.organization_id == principal.organization_id)
+    )
     if row is None:
         raise HTTPException(404, "Incident not found")
     data = incident_data(row)
@@ -137,9 +141,11 @@ class StatusUpdate(BaseModel):
 def acknowledge(incident_id: str, body: StatusUpdate, db: DB, principal: Operator):
     if principal.organization_id == svc.ORG_ID:
         svc.lock_demo(db)
-    row = db.scalar(select(m.Incident).where(
-        m.Incident.id == incident_id, m.Incident.organization_id == principal.organization_id
-    ).with_for_update())
+    row = db.scalar(
+        select(m.Incident)
+        .where(m.Incident.id == incident_id, m.Incident.organization_id == principal.organization_id)
+        .with_for_update()
+    )
     if row is None:
         raise HTTPException(404, "Incident not found")
     if row.status == "RESOLVED":
@@ -153,11 +159,15 @@ def acknowledge(incident_id: str, body: StatusUpdate, db: DB, principal: Operato
 
 @router.get("/rules")
 def rules(db: DB, principal: Identity):
-    pairs = select(m.BusinessRule, m.Integration).join(
-        m.Integration,
-        (m.Integration.id == m.BusinessRule.integration_id)
-        & (m.Integration.organization_id == m.BusinessRule.organization_id),
-    ).where(m.BusinessRule.organization_id == principal.organization_id)
+    pairs = (
+        select(m.BusinessRule, m.Integration)
+        .join(
+            m.Integration,
+            (m.Integration.id == m.BusinessRule.integration_id)
+            & (m.Integration.organization_id == m.BusinessRule.organization_id),
+        )
+        .where(m.BusinessRule.organization_id == principal.organization_id)
+    )
     return [rule_data(rule, integration) for rule, integration in db.execute(pairs)]
 
 
@@ -189,11 +199,13 @@ def checks(integration_id: str, db: DB, principal: Identity, limit: int = Query(
     result = []
     for row in rows:
         observations = db.scalars(
-            select(m.Observation).where(
+            select(m.Observation)
+            .where(
                 m.Observation.run_id == row.id,
                 m.Observation.organization_id == principal.organization_id,
                 m.Observation.integration_id == integration_id,
-            ).order_by(m.Observation.source_external_id)
+            )
+            .order_by(m.Observation.source_external_id)
         ).all()
         result.append(
             {
@@ -247,6 +259,7 @@ def dashboard(db: DB, principal: Identity):
         "risk_by_currency": svc.risk_by_currency(incidents),
     }
 
+
 class IntakeRequest(BaseModel):
     event_key: Annotated[str, Field(min_length=1, max_length=128)]
     entity_id: Annotated[str, Field(min_length=1, max_length=128)]
@@ -281,7 +294,11 @@ def ingest_event(integration_id: str, body: IntakeRequest, db: DB, response: Res
 
 @intake_v1.post("/integrations/{integration_id}/events")
 async def ingest_event_v1(
-    integration_id: UUID, body: IntakeRequest, db: AsyncDB, response: Response, principal: AsyncOperator,
+    integration_id: UUID,
+    body: IntakeRequest,
+    db: AsyncDB,
+    response: Response,
+    principal: AsyncOperator,
 ):
     return await db.run_sync(lambda session: ingest_event(str(integration_id), body, session, response, principal))
 
@@ -308,9 +325,14 @@ async def list_events_v1(
     await db.run_sync(require_intake_access, str(integration_id), principal)
     event = m.IntakeEvent
     delivery = m.IntakeDelivery
-    query = select(event.id, event.event_key, delivery.state, delivery.attempts, delivery.available_at).join(
-        delivery, delivery.event_id == event.id,
-    ).where(event.integration_id == str(integration_id))
+    query = (
+        select(event.id, event.event_key, delivery.state, delivery.attempts, delivery.available_at)
+        .join(
+            delivery,
+            delivery.event_id == event.id,
+        )
+        .where(event.integration_id == str(integration_id))
+    )
     if state is not None:
         query = query.where(delivery.state == state)
     if cursor is not None:
