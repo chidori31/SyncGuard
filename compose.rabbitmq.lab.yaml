@@ -6,7 +6,7 @@ services:
       RABBITMQ_DEFAULT_USER: lab
       RABBITMQ_DEFAULT_PASS: ${SYNCGUARD_RABBITMQ_LAB_PASSWORD:?Set a disposable RabbitMQ lab password}
     ports:
-      - "127.0.0.1:55672:5672"
+      - "127.0.0.1:${SYNCGUARD_RABBITMQ_LAB_PORT:-55672}:5672"
     volumes:
       - rabbitmq_data:/var/lib/rabbitmq
     healthcheck:

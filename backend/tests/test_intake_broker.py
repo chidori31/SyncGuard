@@ -107,9 +107,16 @@ def test_confirmed_message_survives_restart_and_receipt_is_not_reapplied(databas
     import pika
 
     url = os.environ["RABBITMQ_TEST_URL"]
-    assert (urlsplit(url).hostname, urlsplit(url).port) == ("127.0.0.1", 55672)
+    port = int(os.getenv("SYNCGUARD_RABBITMQ_LAB_PORT", "55672"))
+    assert (urlsplit(url).hostname, urlsplit(url).port) == ("127.0.0.1", port)
     root = Path(__file__).resolve().parents[2]
-    compose = ["docker", "compose", "-f", "compose.rabbitmq.lab.yaml", "-p", "syncguard-middle-broker"]
+    project = os.getenv("SYNCGUARD_BROKER_PROJECT", "syncguard-middle-broker")
+    if not project.startswith("syncguard-middle-broker"):
+        raise ValueError("Expected dedicated test project")
+    compose = ["docker", "compose", "-f", "compose.rabbitmq.lab.yaml", "-p", project]
+    bound = subprocess.check_output([*compose, "port", "rabbitmq", "5672"], cwd=root, text=True, timeout=15)
+    if bound.strip() != f"127.0.0.1:{port}":
+        raise ValueError("Test broker binding differs from the target")
     queue = "syncguard.restart." + uuid4().hex
     with database.begin() as db:
         event_id = add_event(db, "restart")
