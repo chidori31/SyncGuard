@@ -457,3 +457,5 @@ All four /api/v1 integration event routes use SQLAlchemy AsyncSession over async
 Install backend/requirements.txt before starting the API. DB_ASYNC_POOL_SIZE defaults to 3 with no overflow. Budget up to 18 database connections per API process at default settings (5 + 10 synchronous and 3 asynchronous). Each separate synchronous worker has its own pool. Allow for both paths when configuring PostgreSQL. /ready checks the schema with the synchronous pool. Verify the asynchronous path separately with GET /api/v1/integrations/{id}/events/health using an authorized identity.
 
 Local k6 sample with SYNCGUARD_LOAD_VUS=12 and tools/verify_intake_http.py on the disposable schema. All 200 creates returned 201, HTTP duration p95 92.4 ms. Worker drain after intake took 12.24 s with 200 processed. This was a single run without an A/B comparison.
+
+[Архитектура, проверка и демонстрация](docs/ENGINEERING.md)
