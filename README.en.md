@@ -21,12 +21,13 @@ Choose the Python example below or [start the full dashboard](#run-a-reconciliat
 
 ## Try the rules without Docker
 
-Start in the repository root with a clean Python 3.12 virtual environment activated. The [small example](backend/examples/first_check.py) needs only Pydantic and its dependencies. After installation it runs entirely in memory.
+Start in the repository root with a clean Python 3.12 virtual environment activated. The [small example](backend/examples/first_check.py) needs only Pydantic and its dependencies. After installation it runs entirely in memory. The table is the default; add `--json` for machine-readable output.
 
 ```sh
 cd backend
 python -m pip install -c constraints.txt pydantic
 python -m examples.first_check baseline
+python -m examples.first_check --json baseline
 ```
 
 ```text

@@ -27,6 +27,7 @@ cd SyncGuard
 cd backend
 python -m pip install -c constraints.txt pydantic
 python -m examples.first_check baseline
+python -m examples.first_check --json baseline
 ```
 
 ```text
@@ -40,7 +41,7 @@ Total for this sample                 194000.00
 
 Запустите `python -m examples.first_check` без аргументов, чтобы увидеть все семь независимых [наборов данных](backend/app/scenarios.py). В каждом примере работает [правило из приложения](backend/app/rules.py). Через две минуты из пяти статус ещё `pending`. Если заказ появился на шестой минуте, получится `synchronization_delay` даже при совпадении сумм. При `outage` результат неизвестен, поэтому выводится `UNKNOWN` без итога.
 
-После установки зависимостей пример работает без сети и не хранит историю. Для проверки инцидентов через HTTP вернитесь в корень репозитория командой `cd ..`.
+После установки зависимостей пример работает без сети и не хранит историю. По умолчанию выводится таблица; добавьте `--json`, чтобы получить JSON. Для проверки инцидентов через HTTP вернитесь в корень репозитория командой `cd ..`.
 
 Если результат отличается, [опишите его на учебных данных](https://github.com/chidori31/SyncGuard/issues/new?template=check.yml). Для панели важен порядок запусков. После `baseline` и `outage` остаются два открытых инцидента на 194 000 ₽. Отдельный пример `outage` на Python выводит `UNKNOWN` без суммы.
 
