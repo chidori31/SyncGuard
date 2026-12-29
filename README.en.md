@@ -4,7 +4,9 @@
 
 **Did a won Bitrix24 deal turn into a matching order in 1C?** SyncGuard reads both systems, checks references, amounts and deadlines, and keeps the evidence for each incident.
 
-The local demo includes synthetic REST and OData services. You can try it without a Bitrix24 or 1C account. The interface is in Russian.
+**[Try the deadline rule in your browser](https://chidori31.github.io/chidori31/syncguard/deadlines/#delay-5-5821).** The order for deal 5821 arrived after six minutes. The amount matches, but the five-minute limit flags a delay. Add one minute and check the result. The demo has seven synthetic scenarios in English and Russian. [Download both languages for offline use](https://chidori31.github.io/chidori31/assets/syncguard.zip).
+
+The local demo includes synthetic REST and OData services. You can try it without a Bitrix24 or 1C account. The local dashboard is in Russian.
 
 **[Three deals](https://chidori31.github.io/chidori31/syncguard/#checks-baseline) → [1C outage](https://chidori31.github.io/chidori31/syncguard/#checks-outage) → [Recovery](https://chidori31.github.io/chidori31/syncguard/#checks-healthy).** An HTTP 503 returns no fresh observations. Two discrepancies worth ₽194,000 stay open until a successful check confirms the corrected orders. Explore recorded results from the synthetic demo in your browser.
 
