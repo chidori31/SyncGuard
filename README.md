@@ -10,6 +10,38 @@
 
 ![Две проблемы в трёх сделках. Сумма под риском в демонстрации составляет 194 000 ₽](docs/images/dashboard.png)
 
+## Как попробовать
+
+```sh
+git clone https://github.com/chidori31/SyncGuard.git
+cd SyncGuard
+```
+
+Дальше можно выполнить пример на Python или [запустить приложение целиком](#запуск).
+
+## Сверка без Docker
+
+Для [первого примера](backend/examples/first_check.py) хватит Python 3.12 и Pydantic с его зависимостями. Активируйте чистое виртуальное окружение и из корня репозитория выполните
+
+```sh
+cd backend
+python -m pip install -c constraints.txt pydantic
+python -m examples.first_check baseline
+```
+
+```text
+[baseline]
+Deal    Outcome                   At risk (RUB)
+5821    missing_target                184000.00
+5822    healthy_match                      0.00
+5823    wrong_amount                   10000.00
+Total for this sample                 194000.00
+```
+
+Запустите `python -m examples.first_check` без аргументов, чтобы увидеть все семь независимых [наборов данных](backend/app/scenarios.py). В каждом примере работает [правило из приложения](backend/app/rules.py). Через две минуты из пяти статус ещё `pending`. Если заказ появился на шестой минуте, получится `synchronization_delay` даже при совпадении сумм. При `outage` результат неизвестен, поэтому выводится `UNKNOWN` без итога.
+
+После установки зависимостей пример работает без сети и не хранит историю. Для проверки инцидентов через HTTP вернитесь в корень репозитория командой `cd ..`.
+
 ## Запуск
 
 Нужны Docker с Linux-контейнерами и Docker Compose v2 или новее. Из корня репозитория запустите

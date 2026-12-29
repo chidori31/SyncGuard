@@ -10,13 +10,43 @@ The local demo includes synthetic REST and OData services. You can try it withou
 
 ![Three synthetic deals with a missing order and one amount mismatch](docs/images/dashboard.png)
 
-## Run a reconciliation
-
-Use Docker with Linux containers and Docker Compose v2 or newer.
+## Get the example
 
 ```sh
 git clone https://github.com/chidori31/SyncGuard.git
 cd SyncGuard
+```
+
+Choose the Python example below or [start the full dashboard](#run-a-reconciliation).
+
+## Try the rules without Docker
+
+Start in the repository root with a clean Python 3.12 virtual environment activated. The [small example](backend/examples/first_check.py) needs only Pydantic and its dependencies. After installation it runs entirely in memory.
+
+```sh
+cd backend
+python -m pip install -c constraints.txt pydantic
+python -m examples.first_check baseline
+```
+
+```text
+[baseline]
+Deal    Outcome                   At risk (RUB)
+5821    missing_target                184000.00
+5822    healthy_match                      0.00
+5823    wrong_amount                   10000.00
+Total for this sample                 194000.00
+```
+
+Omit `baseline` to see all seven independent [fixtures](backend/app/scenarios.py). The [same rule](backend/app/rules.py) reports `pending` two minutes into a five-minute window, and `synchronization_delay` when the order arrives in minute six. A late order can have the correct amount. With `outage` the example prints `UNKNOWN` and no total. It has no database or incident history.
+
+Return to the repository root with `cd ..` for the full HTTP demo.
+
+## Run a reconciliation
+
+Use Docker with Linux containers and Docker Compose v2 or newer. From the repository root run
+
+```sh
 docker compose up -d --build --wait
 ```
 
