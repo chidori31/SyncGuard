@@ -1,0 +1,57 @@
+# SyncGuard
+
+[По-русски](README.md) · [Integration contracts](docs/INTEGRATION_CONTRACTS.md) · [Checks](https://github.com/chidori31/SyncGuard/actions/workflows/ci.yml) · [MIT](LICENSE)
+
+**Did a won Bitrix24 deal turn into a matching order in 1C?** SyncGuard reads both systems, checks references, amounts and deadlines, and keeps the evidence for each incident.
+
+The local demo includes synthetic REST and OData services. You can try it without a Bitrix24 or 1C account. The interface is in Russian.
+
+![Three synthetic deals with a missing order and one amount mismatch](docs/images/dashboard.png)
+
+## Run a reconciliation
+
+Use Docker with Linux containers and Docker Compose v2 or newer.
+
+```sh
+git clone https://github.com/chidori31/SyncGuard.git
+cd SyncGuard
+docker compose up -d --build --wait
+```
+
+Open the [dashboard](http://127.0.0.1:3000). Keep the HTTP simulator selected. Choose each scenario in order and click **Запустить демо-проверку** to run the check.
+
+| Scenario | What the check establishes | Open incidents | Value at risk |
+| --- | --- | ---: | ---: |
+| Исходное демо | Both systems answered. One order is missing and another has the wrong amount. | 2 | 194,000 RUB |
+| 1С недоступна | The target returned HTTP 503. The result is `UNKNOWN`. Previous findings stay open. | 2 | 194,000 RUB |
+| Восстановление | The target is available and all three deals match. | 0 | 0 RUB |
+
+### Where the 194,000 comes from
+
+For deal **5821** the complete lookup returned zero orders after the five-minute deadline. That accounts for the full 184,000 RUB. Deal **5822** matches. For **5823** the order is 90,000 RUB against a 100,000 RUB deal. Only the 10,000 RUB difference counts. All figures come from [synthetic fixtures](backend/app/scenarios.py).
+
+[Inspect the evidence for deal 5821](docs/images/missing-order.png). The connector status, lookup completeness and number of matches explain why a successful read can still lead to an incident.
+
+## Reproduce the checks from a terminal
+
+In Bash, run the three calls against the local demo. Each call changes the demo state. The dashboard response includes `open_incidents` and `business_value_at_risk`.
+
+```bash
+for scenario in baseline outage healthy
+do
+  curl -fsS -H 'Content-Type: application/json' \
+    -d "{\"scenario\":\"$scenario\",\"transport\":\"http\"}" \
+    http://127.0.0.1:3000/api/demo/run
+  echo
+  curl -fsS http://127.0.0.1:3000/api/dashboard
+  echo
+done
+```
+
+The [HTTP acceptance test](tools/verify_stack.py) also checks retries, duplicates, missed deadlines and incident reopening. See the [API reference](http://127.0.0.1:8000/docs) and [development guide](CONTRIBUTING.md).
+
+Stop the stack with `docker compose down`. The PostgreSQL volume retains the demo history.
+
+## Scope
+
+SyncGuard uses FastAPI, PostgreSQL and a React dashboard. It records discrepancies locally and never writes orders to the source systems. The supplied 1C field names describe the demo contract. Check your own metadata before mapping a different installation. Keep this prototype on loopback. It lacks production authentication and tenant access controls.
