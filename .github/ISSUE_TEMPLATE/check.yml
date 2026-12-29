@@ -1,0 +1,60 @@
+name: Check result / Результат сверки
+description: Reproduce an unexpected result with demo data. Опишите расхождение на учебном примере.
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This issue is public. Use the [synthetic examples](https://github.com/chidori31/SyncGuard/blob/main/CONTRIBUTING.md#check-a-result). Leave out customer data, logs, service addresses and credentials.
+
+        Заявка публичная. Возьмите [учебный пример](https://github.com/chidori31/SyncGuard/blob/main/README.md#сверка-без-docker). Не прикладывайте данные клиентов, журналы, адреса сервисов и ключи доступа.
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Where did you see it? / Где возникла проблема?
+      options:
+        - Python example / Пример на Python
+        - Demo dashboard / Панель демо
+        - Local API / Локальный API
+        - Browser walkthrough / Разбор в браузере
+        - Other / Другое
+    validations:
+      required: true
+  - type: dropdown
+    id: scenario
+    attributes:
+      label: Synthetic example / Учебный сценарий
+      options:
+        - baseline
+        - healthy
+        - duplicate
+        - wrong_amount
+        - delay
+        - pending
+        - outage
+        - Other synthetic example / Другой учебный пример
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps in order / Шаги по порядку
+      description: Include any earlier checks that affect the result. Укажите предыдущие проверки, если они влияют на результат.
+      placeholder: |
+        1. Run baseline in the local demo.
+        2. Run outage without resetting the database.
+    validations:
+      required: true
+  - type: textarea
+    id: difference
+    attributes:
+      label: Expected and actual result / Ожидание и результат
+      description: Compare the status, amount or incident count. Сравните статус, сумму или число инцидентов.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version or short commit ID / Версия или короткий хеш коммита
+      description: If known. Можно пропустить.

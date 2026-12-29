@@ -42,6 +42,8 @@ Omit `baseline` to see all seven independent [fixtures](backend/app/scenarios.py
 
 Return to the repository root with `cd ..` for the full HTTP demo.
 
+[Check all seven expected results](CONTRIBUTING.md#check-a-result) or [report a difference](https://github.com/chidori31/SyncGuard/issues/new?template=check.yml) using synthetic data. In the full demo, include the order of your checks. Earlier incidents remain open during an outage.
+
 ## Run a reconciliation
 
 Use Docker with Linux containers and Docker Compose v2 or newer. From the repository root run
