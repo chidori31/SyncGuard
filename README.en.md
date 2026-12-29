@@ -6,6 +6,8 @@
 
 The local demo includes synthetic REST and OData services. You can try it without a Bitrix24 or 1C account. The interface is in Russian.
 
+**[Three deals](https://chidori31.github.io/chidori31/syncguard/#checks-baseline) → [1C outage](https://chidori31.github.io/chidori31/syncguard/#checks-outage) → [Recovery](https://chidori31.github.io/chidori31/syncguard/#checks-healthy).** An HTTP 503 returns no fresh observations. Two discrepancies worth ₽194,000 stay open until a successful check confirms the corrected orders. Explore recorded results from the synthetic demo in your browser.
+
 ![Three synthetic deals with a missing order and one amount mismatch](docs/images/dashboard.png)
 
 ## Run a reconciliation
