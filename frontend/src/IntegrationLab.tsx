@@ -203,7 +203,12 @@ export function IntegrationLab({
               инциденты и суммы риска сохранены.
             </p>
           )}
-          <div className="table-scroll">
+          <div
+            className="table-scroll"
+            role="region"
+            aria-label="Результаты сверки сделок и заказов"
+            tabIndex={0}
+          >
             <table>
               <thead>
                 <tr>
