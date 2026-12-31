@@ -42,3 +42,21 @@ def test_demo_distinguishes_late_pending_and_unavailable():
     assert "UNKNOWN" in outage
     assert "582" not in outage
     assert "0.00" not in outage
+
+
+def test_json_output_is_valid_and_preserves_availability_and_money() -> None:
+    import json
+
+    baseline = json.loads(run_example("--json", "baseline"))
+    assert len(baseline) == 1
+    assert baseline[0]["scenario"] == "baseline"
+    assert baseline[0]["available"] is True
+    assert baseline[0]["total_rub"] == "194000.00"
+    assert all(isinstance(deal["amount_at_risk"], str) for deal in baseline[0]["deals"])
+
+    outage = json.loads(run_example("--json", "outage"))
+    assert outage == [{"scenario": "outage", "available": False, "deals": [], "total_rub": None}]
+
+    all_scenarios = json.loads(run_example("--json"))
+    assert len(all_scenarios) == 7
+    assert all_scenarios[0]["scenario"] == "baseline"
