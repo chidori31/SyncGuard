@@ -1,5 +1,7 @@
 # Взаимодействие Bitrix24, 1С и SyncGuard
 
+[English · Missing order or failed lookup?](INTEGRATION_CONTRACTS.en.md) · [Разобрать сбой 1С в браузере](https://chidori31.github.io/chidori31/ru/syncguard/#checks-outage)
+
 Проверенная цепочка v0.2: HTTP-симулятор Bitrix24 → REST-адаптер → нормализованные сделки → Python rule engine ← нормализованные заказы ← OData-адаптер ← HTTP-симулятор 1С. SyncGuard читает данные и фиксирует нарушения; он не выполняет обмен заказами между внешними системами.
 
 ## Bitrix24
